@@ -975,6 +975,10 @@ export default function PriceChart({
                 strokeWidth={2}
                 dot={false}
                 activeDot={{ r: 4 }}
+                // Series sit on one shared date axis, so a monthly one (CPI) has a value
+                // on one day a month and a stock misses the other market's holidays.
+                // Joined across those days, a line stays a line instead of dots.
+                connectNulls
                 // Recharts animates a line by morphing its path. Switching between
                 // Linear and Log moves every point at once, and morphing through that
                 // makes the chart lurch — and briefly draws the line against the wrong

@@ -239,6 +239,8 @@ export default function DrawdownChart({
                 strokeWidth={1.5}
                 dot={false}
                 activeDot={{ r: 3, fill: td.color }}
+                // Joined across dates only another series has (a monthly one, holidays).
+                connectNulls
               />
             ))
           ) : (
