@@ -485,16 +485,17 @@ function calculatePeriodReturns(data: StooqDataPoint[]): {
 }
 
 /**
- * Merge the series onto one date axis. A comparison of several series is re-based
- * to 100 at their common start — unless `normalize` is false, for series that can't
- * be indexed (a rate, or one that reaches zero), which are then shown as published.
+ * Merge the series onto one date axis. In a comparison, the series named in `indexed`
+ * (all of them for `true`) are re-based to 100 at the common start; the rest — a rate,
+ * or one that reaches zero, which can't be indexed — are shown as published.
  */
 export function normalizeDataForChart(
   tickersData: TickerData[],
-  normalize = true
+  indexed: boolean | Set<string> = true
 ): ChartDataPoint[] {
   if (tickersData.length === 0) return [];
-  const rebase = normalize && tickersData.length > 1;
+  const rebase = (ticker: string) =>
+    tickersData.length > 1 && (indexed === true || (indexed instanceof Set && indexed.has(ticker)));
 
   // Find the earliest common date across all tickers
   const allDates = new Set<string>();
@@ -552,7 +553,7 @@ export function normalizeDataForChart(
 
       if (price !== undefined) {
         // A single ticker shows actual prices; a comparison is normalized to 100
-        point[tickerData.ticker] = rebase ? (price / basePrice) * 100 : price;
+        point[tickerData.ticker] = rebase(tickerData.ticker) ? (price / basePrice) * 100 : price;
       }
     }
 
