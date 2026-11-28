@@ -29,6 +29,8 @@ export interface ViewState {
   currency?: 'PLN';
   /** Where the PLN rates come from. Omitted = NBP. */
   fx?: FxProvider;
+  /** Prices adjusted for inflation (lib/inflation). Omitted = nominal. */
+  real?: boolean;
 }
 
 const SOURCES: DataSource[] = ['yahoo', 'stooq', 'twelvedata', 'google', 'nbp', 'fred', 'gus'];
@@ -57,6 +59,7 @@ export function viewToQuery(view: ViewState): string {
     pairs.push(['ccy', 'PLN']);
     if (view.fx === 'yahoo') pairs.push(['fx', 'yahoo']);
   }
+  if (view.real) pairs.push(['real', '1']);
   return pairs
     .map(([key, value]) => `${key}=${encodeURIComponent(value).replace(/%2C/gi, ',').replace(/%3A/gi, ':')}`)
     .join('&');
@@ -93,6 +96,7 @@ export function viewFromQuery(search: string): ViewState | null {
     focus: focus || undefined,
     currency: params.get('ccy')?.toUpperCase() === 'PLN' ? 'PLN' : undefined,
     fx: params.get('fx') === 'yahoo' ? 'yahoo' : undefined,
+    real: params.get('real') === '1' ? true : undefined,
   };
 }
 

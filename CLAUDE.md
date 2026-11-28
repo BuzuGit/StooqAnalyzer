@@ -17,7 +17,8 @@ client component: it fetches each ticker from one API route and computes everyth
    `currency`, `notice`. An unknown ticker throws `TickerNotFoundError` (404).
 2. Responses: prices rounded by `lib/seriesPayload.ts`; browsers get `Cache-Control: max-age=0`, Vercel's edge
    caches via `Vercel-CDN-Cache-Control`; `lib/seriesCache.ts` is a per-instance memory cache.
-3. `app/page.tsx`: raw data → PLN conversion (`lib/fx.ts`, rates fetched through the same API) → price basis
+3. `app/page.tsx`: raw data → PLN conversion (`lib/fx.ts`, rates fetched through the same API) → real prices
+   (`lib/inflation.ts`: GUS CPI for PLN, FRED CPIAUCSL for USD, log-interpolated to days) → price basis
    (`lib/priceBasis.ts`) → date range → statistics and charts. View state lives in the URL (`lib/viewState.ts`).
 4. `lib/seriesScale.ts` classifies each series: `ratio` (prices), `percent` (rates), `difference` (crosses zero).
    That decides the statistics (`calculateStatistics` vs `calculateValueStatistics`), the chart views
@@ -27,8 +28,11 @@ client component: it fetches each ticker from one API route and computes everyth
    Any date a marker, label or tick sits on must be passed as `keep`. The price, drawdown and SMA-distance
    charts share one date set and sync tooltips with `syncMethod="value"`.
 7. Excel is built in the browser (`lib/excelExport.ts`, loaded on first click).
-8. Phones (`PHONE_QUERY` in `lib/useMediaQuery.ts`): `components/MobileSection.tsx` folds the sections below
-   the chart; table pop-ups use `components/TipCell.tsx` (built on demand; hover or tap).
+8. Phones (`PHONE_QUERY` in `lib/useMediaQuery.ts`): `components/SummaryCard.tsx` sits above the chart,
+   `components/MobileSection.tsx` folds the sections below it, table pop-ups use `components/TipCell.tsx`
+   (built on demand; hover or tap), and the link button uses the phone's share sheet.
+9. Installable app: `app/manifest.ts`, icons drawn in `lib/appIcon.tsx` and served by `app/icon.tsx`,
+   `app/apple-icon.tsx` and `app/app-icon/[size]/route.tsx`.
 
 ## Conventions
 - Comments say why, in plain words. Keep that style.
@@ -41,4 +45,5 @@ client component: it fetches each ticker from one API route and computes everyth
 - Yahoo: `period1=0` (never `range=max`, which returns monthly bars); dates come from the exchange's time zone.
 - Vercel refuses function responses over 4.5 MB; keep requests to one ticker.
 - After deleting a route, `tsc` may fail on stale `.next/types/...`; delete that build folder.
+- `next/og` (the icons) must use `runtime = 'edge'`: on the Node runtime the build fails on Windows ("Invalid URL").
 - Never commit `.env.local` or `.claude/settings.local.json` (they hold keys).
