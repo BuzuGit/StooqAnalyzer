@@ -70,6 +70,8 @@ const EXAMPLES: Record<DataSource, { label: string; value: string }[]> = {
     { label: 'GC=F', value: 'GC=F' },
     { label: 'QQQ', value: 'QQQ' },
     { label: 'ES3.SI', value: 'ES3.SI' },
+    { label: 'SPY + 10y yield (FRED)', value: 'SPY, fred:DGS10' },
+    { label: 'KGH.WA + Polish CPI (GUS)', value: 'KGH.WA, gus:CPI' },
   ],
   twelvedata: [
     { label: 'AAPL', value: 'AAPL' },
@@ -103,6 +105,7 @@ const EXAMPLES: Record<DataSource, { label: string; value: string }[]> = {
     { label: 'CPI_MOM (inflation, % m/m)', value: 'CPI_MOM' },
     { label: 'CPI_ANNUAL (price level since 1950)', value: 'CPI_ANNUAL' },
     { label: 'CPI_ANNUAL_YOY (annual inflation since 1950)', value: 'CPI_ANNUAL_YOY' },
+    { label: 'CPI + WIG20 ETF (Yahoo)', value: 'CPI, yahoo:ETFBW20TR.WA' },
   ],
   fred: [
     { label: 'CPIAUCSL (US CPI, seas. adj.)', value: 'CPIAUCSL' },
@@ -118,6 +121,7 @@ const EXAMPLES: Record<DataSource, { label: string; value: string }[]> = {
     { label: 'VIXCLS (VIX)', value: 'VIXCLS' },
     { label: 'DTWEXBGS (dollar index)', value: 'DTWEXBGS' },
     { label: 'Nasdaq vs CPI', value: 'NASDAQCOM,CPIAUCSL' },
+    { label: 'US CPI vs Polish CPI (GUS)', value: 'CPIAUCSL, gus:CPI' },
   ],
 };
 
@@ -261,6 +265,13 @@ export default function TickerInput({
       )}
       {SOURCE_NOTES[source] && (
         <p className={`mt-2 text-xs text-subtle ${phoneHidden}`}>{SOURCE_NOTES[source]}</p>
+      )}
+      {/* Any ticker can name its own source (lib/sources parseTicker). */}
+      {!unavailable && (
+        <p className={`mt-2 text-xs text-subtle ${phoneHidden}`}>
+          Mix sources: start a ticker with another source’s name — fred:DGS10, gus:CPI, nbp:USDPLN,
+          yahoo:SPY, google:WSE:WIG20.
+        </p>
       )}
       {/* The way back to what was folded away — phones only. */}
       {compactOnPhone && !unavailable && (

@@ -2,6 +2,7 @@ import type { DataSource } from '@/components/TickerInput';
 import type { ChartView } from '@/components/PriceChart';
 import type { PriceBasis } from './priceBasis';
 import type { FxProvider } from './fx';
+import { DATA_SOURCES } from './sources';
 
 /**
  * Everything needed to reproduce what's on screen: what was loaded, and how it's shown.
@@ -9,7 +10,9 @@ import type { FxProvider } from './fx';
  * last one is kept in the browser so the app reopens where it was left.
  */
 export interface ViewState {
+  /** As the page names them: a ticker from another source carries its prefix (lib/sources). */
   tickers: string[];
+  /** The selected source — where tickers without a prefix load from. */
   source: DataSource;
   /** First date in view. Omitted = from the start of the data. */
   from?: string;
@@ -33,7 +36,6 @@ export interface ViewState {
   real?: boolean;
 }
 
-const SOURCES: DataSource[] = ['yahoo', 'stooq', 'twelvedata', 'google', 'nbp', 'fred', 'gus'];
 const VIEWS: ChartView[] = ['price', 'percent', 'drawdown', 'change'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Same cap the data API enforces. */
@@ -87,7 +89,7 @@ export function viewFromQuery(search: string): ViewState | null {
 
   return {
     tickers,
-    source: source && SOURCES.includes(source) ? source : 'yahoo',
+    source: source && DATA_SOURCES.includes(source) ? source : 'yahoo',
     from: from && DATE.test(from) ? from : undefined,
     to: to && DATE.test(to) ? to : undefined,
     view: view && VIEWS.includes(view) ? view : undefined,
