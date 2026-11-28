@@ -14,7 +14,8 @@ client component: it fetches each ticker from one API route and computes everyth
    per ticker. Sources: `lib/yahoo.ts` (default; falls back to Google via `lib/yahooFallback.ts`),
    `lib/twelvedata.ts`, `lib/googlefinance.ts` (Apps Script proxy, `docs/google-finance-appsscript.gs`),
    `lib/nbp.ts`, `lib/fred.ts`, `lib/gus.ts`. Each returns a `Series`: bars plus name, symbol, `kind: 'rate'`,
-   `currency`, `notice`. An unknown ticker throws `TickerNotFoundError` (404).
+   `currency`, `notice`. An unknown ticker throws `TickerNotFoundError` (404). A ticker can name its own
+   source (`SPY, fred:DGS10`; `parseTicker` in `lib/sources.ts`): the page keys it `source:SYMBOL`, links keep it.
 2. Responses: prices rounded by `lib/seriesPayload.ts`; browsers get `Cache-Control: max-age=0`, Vercel's edge
    caches via `Vercel-CDN-Cache-Control`; `lib/seriesCache.ts` is a per-instance memory cache.
 3. `app/page.tsx`: raw data → PLN conversion (`lib/fx.ts`, rates fetched through the same API) → real prices

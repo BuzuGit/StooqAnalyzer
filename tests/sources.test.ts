@@ -9,6 +9,7 @@ import { gusFileLink, toGusSeries, gusName } from '../lib/gus';
 import { fetchTwelveData, toTwelveDataSymbol, TWELVE_DATA_MAX_BARS } from '../lib/twelvedata';
 import { compactPoints } from '../lib/seriesPayload';
 import { seriesScale, tickersOnRightAxis, tickersToIndex } from '../lib/seriesScale';
+import { parseTicker, prefixHint } from '../lib/sources';
 import { point } from './helpers';
 
 const at = (iso: string) => Date.parse(iso) / 1000;
@@ -214,5 +215,46 @@ describe('seriesScale', () => {
     assert.equal(seriesScale({ data: [point('2024-01-02', 5)] }), 'ratio');
     assert.equal(seriesScale({ kind: 'rate', data: [point('2024-01-02', 5)] }), 'percent');
     assert.equal(seriesScale({ data: [point('2024-01-02', 5), point('2024-01-03', -1)] }), 'difference');
+  });
+});
+
+describe('tickers from several sources', () => {
+  it('loads a plain ticker from the selected source, named by its symbol', () => {
+    assert.deepEqual(parseTicker(' spy ', 'yahoo'), { source: 'yahoo', symbol: 'spy', key: 'SPY' });
+  });
+
+  it('loads a ticker that names a source from that source, and keeps the name in its key', () => {
+    assert.deepEqual(parseTicker('fred:DGS10', 'yahoo'), { source: 'fred', symbol: 'DGS10', key: 'fred:DGS10' });
+    assert.deepEqual(parseTicker('GUS: cpi_yoy', 'yahoo'), { source: 'gus', symbol: 'cpi_yoy', key: 'gus:CPI_YOY' });
+  });
+
+  it('keeps Google exchange prefixes, from Google itself or named from elsewhere', () => {
+    assert.deepEqual(parseTicker('WSE:WIG20', 'google'), { source: 'google', symbol: 'WSE:WIG20', key: 'WSE:WIG20' });
+    assert.deepEqual(parseTicker('google:WSE:WIG20', 'yahoo'), {
+      source: 'google',
+      symbol: 'WSE:WIG20',
+      key: 'google:WSE:WIG20',
+    });
+  });
+
+  it('treats naming the selected source as no prefix, so it is the same ticker', () => {
+    assert.equal(parseTicker('yahoo:SPY', 'yahoo').key, parseTicker('SPY', 'yahoo').key);
+  });
+
+  it('reloads every key from where it came — what a shared link relies on', () => {
+    for (const typed of ['SPY', 'fred:DGS10', 'google:WSE:WIG20', 'nbp:usdpln']) {
+      const spec = parseTicker(typed, 'yahoo');
+      const again = parseTicker(spec.key, 'yahoo');
+      assert.equal(again.source, spec.source, typed);
+      assert.equal(again.key, spec.key, typed);
+    }
+  });
+
+  it('says how to name a source when a colon ticker wasn’t found, but not for Google symbols', () => {
+    assert.ok(prefixHint(parseTicker('WSE:WIG20', 'yahoo'))?.includes('google:WSE:WIG20'));
+    assert.ok(prefixHint(parseTicker('fredd:DGS10', 'yahoo')));
+    assert.equal(prefixHint(parseTicker('fred:DGS1O', 'yahoo')), null, 'the source was named fine');
+    assert.equal(prefixHint(parseTicker('WSE:WIG2O', 'google')), null);
+    assert.equal(prefixHint(parseTicker('SPYY', 'yahoo')), null);
   });
 });

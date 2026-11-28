@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import TickerInput, { DataSource } from '@/components/TickerInput';
-import { isSourceAvailable } from '@/lib/sources';
+import { isSourceAvailable, parseTicker, prefixHint } from '@/lib/sources';
 import ThemeToggle from '@/components/ThemeToggle';
 import { PriceBasis, tickersWithBasis, hasAdjClose } from '@/lib/priceBasis';
 import PriceChart, { ChartView } from '@/components/PriceChart';
@@ -470,37 +470,48 @@ export default function Home() {
       setError(null);
       setNotices([]);
 
-      // The same ticker twice (KGH.WA, kgh.wa) would chart one line over the other.
+      // Each ticker loads from the selected source unless it names another
+      // (`fred:DGS10`). The same one twice (KGH.WA, kgh.wa) would chart one line over
+      // the other, so it's kept once.
       const seen = new Set<string>();
-      const tickers = requested.filter((t) => {
-        const key = t.toUpperCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
+      const specs = requested
+        .map((t) => parseTicker(t, selectedSource))
+        .filter((spec) => {
+          if (!spec.symbol || seen.has(spec.key)) return false;
+          seen.add(spec.key);
+          return true;
+        });
 
       try {
         // One request per ticker: each gets the server's full time limit and its own
         // cache entry (adding a ticker to a view re-downloads nothing), responses stay
         // far below Vercel's 4.5 MB cap, and one bad ticker no longer sinks the rest.
-        const batches = tickers.map((t) => [t]);
-        const results = await mapWithLimit(
-          batches,
-          PARALLEL_REQUESTS[selectedSource] ?? batches.length,
-          async (batch): Promise<ApiResponse> => {
-            const params = new URLSearchParams({ tickers: batch.join(','), source: selectedSource });
-            try {
-              return await readApiResponse(await fetch(`/api/stooq?${params.toString()}`));
-            } catch {
-              return { success: false, error: 'Network error — check the connection and try again.' };
-            }
-          }
+        // Sources load side by side, each at its own pace (Google and NBP one at a time).
+        const results = new Array<ApiResponse>(specs.length);
+        const bySource = new Map<DataSource, number[]>();
+        specs.forEach((spec, i) => bySource.set(spec.source, [...(bySource.get(spec.source) ?? []), i]));
+        await Promise.all(
+          [...bySource].map(([src, indexes]) =>
+            mapWithLimit(indexes, PARALLEL_REQUESTS[src] ?? indexes.length, async (i) => {
+              const params = new URLSearchParams({ tickers: specs[i].symbol, source: src });
+              try {
+                results[i] = await readApiResponse(await fetch(`/api/stooq?${params.toString()}`));
+              } catch {
+                results[i] = { success: false, error: 'Network error — check the connection and try again.' };
+              }
+            })
+          )
         );
 
-        const data = results.flatMap((r) => (r.success && r.data ? r.data : []));
-        const failures = results.flatMap((r, i) =>
-          r.success && r.data ? [] : [`${batches[i].join(', ')}: ${r.error || 'Failed to fetch data'}`]
+        // Every series is named by its key, so one from another source keeps its prefix.
+        const data = results.flatMap((r, i) =>
+          r.success && r.data ? r.data.map((td) => ({ ...td, ticker: specs[i].key })) : []
         );
+        const failures = results.flatMap((r, i) => {
+          if (r.success && r.data) return [];
+          const hint = prefixHint(specs[i]);
+          return [`${specs[i].key}: ${r.error || 'Failed to fetch data'}${hint ? ` ${hint}` : ''}`];
+        });
         if (data.length === 0) {
           throw new Error(failures.join('\n') || 'Failed to fetch data');
         }
@@ -508,7 +519,7 @@ export default function Home() {
         // The tickers that did load are shown; the ones that didn't are named.
         setError(
           failures.length > 0
-            ? `Couldn't load ${failures.length} of ${batches.length}:\n${failures.join('\n')}`
+            ? `Couldn't load ${failures.length} of ${specs.length}:\n${failures.join('\n')}`
             : null
         );
         setNotices(results.flatMap((r) => r.notices ?? []));
@@ -516,7 +527,7 @@ export default function Home() {
         setScrollToChart(true);
         setDataSource(selectedSource);
         const focus = restore?.focus?.toUpperCase();
-        const focusIdx = focus ? data.findIndex((t) => t.ticker === focus) : -1;
+        const focusIdx = focus ? data.findIndex((t) => t.ticker.toUpperCase() === focus) : -1;
         setFocusedTickerIndex(Math.max(focusIdx, 0));
 
         const { minDate, maxDate } = getDateRange(data);
@@ -587,7 +598,7 @@ export default function Home() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      // Filename: Ticker(s)_Source_StartDate_EndDate.xlsx
+      // Filename: Ticker(s)_Source(s)_StartDate_EndDate.xlsx
       const sourceName: Record<DataSource, string> = {
         yahoo: 'YahooFinance',
         google: 'GoogleFinance',
@@ -604,7 +615,11 @@ export default function Home() {
         .join('_')
         .replace(/[:/\\?*|"<>]/g, '-'); // strip filename-invalid chars (e.g. WSE:WIG20)
       const currencyPart = (displayCurrency === 'PLN' ? '_PLN' : '') + (realReturns ? '_real' : '');
-      a.download = `${tickerPart}_${sourceName[dataSource]}${currencyPart}_${minDate}_${maxDate}.xlsx`;
+      // Every source in the file, e.g. YahooFinance+FRED for SPY, fred:DGS10.
+      const sourcePart = [...new Set(rawTickersData.map((t) => parseTicker(t.ticker, dataSource).source))]
+        .map((s) => sourceName[s])
+        .join('+');
+      a.download = `${tickerPart}_${sourcePart}${currencyPart}_${minDate}_${maxDate}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();

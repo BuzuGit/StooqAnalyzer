@@ -22,6 +22,13 @@ describe('shareable view links', () => {
     assert.deepEqual(viewFromQuery(query), view);
   });
 
+  it('keeps a ticker’s own source in the link, readable', () => {
+    const view: ViewState = { tickers: ['SPY', 'fred:DGS10', 'google:WSE:WIG20'], source: 'yahoo', focus: 'fred:DGS10' };
+    const query = viewToQuery(view);
+    assert.equal(query, 'tickers=SPY,fred:DGS10,google:WSE:WIG20&source=yahoo&focus=fred:DGS10');
+    assert.deepEqual(viewFromQuery(query)?.tickers, view.tickers);
+  });
+
   it('leaves defaults out of the link', () => {
     assert.equal(
       viewToQuery({ tickers: ['AAPL'], source: 'yahoo', view: 'price', fx: 'nbp' }),
