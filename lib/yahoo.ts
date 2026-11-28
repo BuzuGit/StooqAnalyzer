@@ -1,5 +1,5 @@
 import { Series, StooqDataPoint } from './types';
-import { fetchWithTimeout } from './http';
+import { fetchWithTimeout, TickerNotFoundError } from './http';
 
 const YAHOO_CHART_PATH = '/v8/finance/chart/';
 const YAHOO_SEARCH_PATH = '/v1/finance/search';
@@ -160,6 +160,39 @@ interface YahooChartMeta {
   longName?: string;
   shortName?: string;
   instrumentType?: string;
+  /** IANA zone of the exchange, e.g. "Australia/Sydney", "Europe/London" for FX. */
+  exchangeTimezoneName?: string;
+  /** The exchange's offset from UTC today, in seconds. */
+  gmtoffset?: number;
+}
+
+/**
+ * Turns a bar's timestamp into the trading date it belongs to, on the exchange's own
+ * calendar. Taking the UTC date instead put a day's bar on the day before wherever
+ * it opens before midnight UTC: every ASX bar during Australian summer time (Monday's
+ * session filed under Sunday), and every Yahoo FX bar during British summer time,
+ * which are stamped 00:00 London = 23:00 UTC.
+ *
+ * The zone name follows each date's own daylight saving; the bare offset (today's)
+ * is only a fallback for a response without one.
+ */
+function exchangeDate(meta: YahooChartMeta | undefined): (timestamp: number) => string {
+  const zone = meta?.exchangeTimezoneName;
+  if (zone) {
+    try {
+      const format = new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      return (timestamp) => format.format(new Date(timestamp * 1000));
+    } catch {
+      // a zone this runtime doesn't know — fall through to the offset
+    }
+  }
+  const offset = typeof meta?.gmtoffset === 'number' ? meta.gmtoffset : 0;
+  return (timestamp) => new Date((timestamp + offset) * 1000).toISOString().slice(0, 10);
 }
 
 /**
@@ -234,6 +267,7 @@ async function fetchYahooSymbol(
   const adjcloseArr = result?.indicators?.adjclose?.[0]?.adjclose;
   if (!result || !timestamps || !quote || timestamps.length === 0) return 'not-found';
 
+  const dateOf = exchangeDate(result.meta);
   const data: StooqDataPoint[] = [];
   for (let i = 0; i < timestamps.length; i++) {
     const close = quote.close?.[i];
@@ -245,7 +279,7 @@ async function fetchYahooSymbol(
     const volume = quote.volume?.[i];
     const adj = adjcloseArr?.[i];
 
-    const date = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
+    const date = dateOf(timestamps[i]);
 
     data.push({
       date,
@@ -262,9 +296,11 @@ async function fetchYahooSymbol(
   // index symbols like WIG20.WA that only return a single live value).
   if (data.length < 2) return 'not-found';
 
-  // Yahoo returns ascending order already, but guarantee it.
+  // Yahoo returns ascending order already, but guarantee it. Two bars on one date
+  // (today's live bar beside its close) keep the later one, so every date is unique.
   data.sort((a, b) => a.date.localeCompare(b.date));
-  return { data, name: yahooName(result.meta), symbol: result.meta?.symbol || symbol };
+  const unique = data.filter((point, i) => i + 1 === data.length || data[i + 1].date !== point.date);
+  return { data: unique, name: yahooName(result.meta), symbol: result.meta?.symbol || symbol };
 }
 
 /**
@@ -278,7 +314,7 @@ export async function fetchYahooData(ticker: string): Promise<Series> {
     const isin = ticker.trim().toUpperCase();
     const symbol = await resolveIsin(isin);
     if (!symbol) {
-      throw new Error(`Could not find ISIN ${isin} on Yahoo Finance.`);
+      throw new TickerNotFoundError(`Could not find ISIN ${isin} on Yahoo Finance.`);
     }
     const data = await fetchYahooSymbol(symbol);
     // Yahoo's 0P… fund id means nothing to a reader; the ISIN they typed does.
@@ -286,7 +322,9 @@ export async function fetchYahooData(ticker: string): Promise<Series> {
     if (data === 'unavailable') {
       throw new YahooUnavailableError(`Yahoo Finance didn't respond for ISIN ${isin}.`);
     }
-    throw new Error(`No usable history on Yahoo Finance for ISIN ${isin} (symbol ${symbol}).`);
+    throw new TickerNotFoundError(
+      `No usable history on Yahoo Finance for ISIN ${isin} (symbol ${symbol}).`
+    );
   }
 
   const candidates = yahooCandidates(ticker);
@@ -299,7 +337,7 @@ export async function fetchYahooData(ticker: string): Promise<Series> {
       throw new YahooUnavailableError(`Yahoo Finance didn't respond for ${ticker}.`);
     }
   }
-  throw new Error(
+  throw new TickerNotFoundError(
     `No data available on Yahoo Finance for ${ticker} (tried: ${candidates.join(', ')}). ` +
       `Indices such as WIG20 are not on Yahoo — try a tracking ETF like ETFBW20TR.WA instead.`
   );

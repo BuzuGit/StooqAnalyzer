@@ -32,8 +32,11 @@ export function toFredSeriesId(ticker: string): string {
 
 /**
  * The series title, read off its page on fred.stlouisfed.org (the CSV carries
- * none), whose <title> is "<series title> (<ID>) | FRED | St. Louis Fed".
- * Best-effort: any failure just means no name.
+ * none), whose <title> is "<series title> (<ID>) | FRED | St. Louis Fed" — and its
+ * units, from the same page: a series in "Percent" (DGS10, UNRATE, T10YIE) is a
+ * rate, and the app must not compute returns or drawdowns on it.
+ * Best-effort: any failure just means no name, and the rate check falls back to
+ * the values themselves (lib/seriesScale).
  */
 export async function fredName(ticker: string): Promise<AssetName> {
   try {
@@ -44,7 +47,11 @@ export async function fredName(ticker: string): Promise<AssetName> {
       'FRED'
     );
     if (!res.ok) return { symbol: id };
-    const title = /<title>([^<]*)<\/title>/i.exec(await res.text())?.[1] ?? '';
+    const html = await res.text();
+    const title = /<title>([^<]*)<\/title>/i.exec(html)?.[1] ?? '';
+    // e.g. <span class="series-meta-value-units">Percent</span>
+    const units = /series-meta-value-units">\s*([^<]+)</i.exec(html)?.[1]?.trim() ?? '';
+    const isRate = /^(percent|basis points)/i.test(units);
     const name = title
       .replace(/&amp;/g, '&')
       .replace(/&#0*39;|&apos;/g, "'")
@@ -52,7 +59,7 @@ export async function fredName(ticker: string): Promise<AssetName> {
       .replace(/\s*\|\s*FRED\b.*$/i, '')
       .replace(new RegExp(`\\s*\\(${id}\\)$`), '')
       .trim();
-    return { name: name || undefined, symbol: id };
+    return { name: name || undefined, symbol: id, ...(isRate ? { kind: 'rate' as const } : {}) };
   } catch {
     return {};
   }

@@ -1,15 +1,17 @@
-import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
-import { TickerData, StooqDataPoint, Statistics } from '@/lib/types';
-import {
-  buildDailyRows,
-  buildPeriodicRows,
-  buildStatsRows,
-  ExportRow,
-  StatExportRow,
-} from '@/lib/exportData';
+import { TickerData, Statistics } from './types';
+import { buildDailyRows, buildPeriodicRows, buildStatsRows, ExportRow, StatExportRow } from './exportData';
+import { seriesScale } from './seriesScale';
 
-export const runtime = 'nodejs';
+/**
+ * The Excel workbook, built in the browser.
+ *
+ * It used to be built by /api/export, which meant uploading every loaded history to
+ * the server first — and Vercel refuses a function request over 4.5 MB, which two or
+ * three long histories exceed (AAPL + ^GSPC + KGH.WA came to 5.45 MB). Building it
+ * here needs no upload at all. The page imports this module on demand, so ExcelJS
+ * (~1 MB) only downloads when someone actually clicks Excel.
+ */
 
 const PRICE_FMT = '#,##0.0000';
 const VOLUME_FMT = '#,##0';
@@ -20,7 +22,12 @@ function sanitizeSheetName(name: string): string {
   return name.replace(/[:\\/?*[\]]/g, '_').slice(0, 31);
 }
 
-function addSheet(workbook: ExcelJS.Workbook, name: string, rows: ExportRow[]): void {
+function addSheet(
+  workbook: ExcelJS.Workbook,
+  name: string,
+  rows: ExportRow[],
+  byDifference: boolean
+): void {
   const sheet = workbook.addWorksheet(sanitizeSheetName(name));
   sheet.columns = [
     { header: 'Date', key: 'date', width: 12 },
@@ -30,7 +37,10 @@ function addSheet(workbook: ExcelJS.Workbook, name: string, rows: ExportRow[]): 
     { header: 'Close', key: 'close', width: 12, style: { numFmt: PRICE_FMT } },
     { header: 'Adj Close', key: 'adjClose', width: 12, style: { numFmt: PRICE_FMT } },
     { header: 'Volume', key: 'volume', width: 14, style: { numFmt: VOLUME_FMT } },
-    { header: '% Change', key: 'pctChange', width: 11, style: { numFmt: PCT_FMT } },
+    // A rate's move is a difference, not a percentage of itself.
+    byDifference
+      ? { header: 'Change', key: 'change', width: 11, style: { numFmt: PRICE_FMT } }
+      : { header: '% Change', key: 'change', width: 11, style: { numFmt: PCT_FMT } },
   ];
   sheet.getRow(1).font = { bold: true };
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
@@ -44,17 +54,13 @@ function addSheet(workbook: ExcelJS.Workbook, name: string, rows: ExportRow[]): 
       close: r.close,
       adjClose: r.adjClose ?? null,
       volume: r.volume,
-      pctChange: r.pctChange ?? null,
+      change: r.change ?? null,
     });
   }
 }
 
 /** Statistics tab: Metric | Value | Detail, with a bold heading before each section. */
-function addStatsSheet(
-  workbook: ExcelJS.Workbook,
-  name: string,
-  rows: StatExportRow[]
-): void {
+function addStatsSheet(workbook: ExcelJS.Workbook, name: string, rows: StatExportRow[]): void {
   const sheet = workbook.addWorksheet(sanitizeSheetName(name));
   sheet.columns = [
     { header: 'Metric', key: 'label', width: 20 },
@@ -86,59 +92,45 @@ function addStatsSheet(
   }
 }
 
-export async function POST(request: NextRequest) {
-  let body: {
-    tickers?: TickerData[];
-    statistics?: Statistics[];
-    priceBasis?: 'close' | 'adjClose';
-  };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
-  }
-
-  const tickers = body.tickers;
-  if (!Array.isArray(tickers) || tickers.length === 0) {
-    return NextResponse.json({ error: 'No ticker data provided' }, { status: 400 });
-  }
-
+/**
+ * Per asset: its statistics (as on screen — the selected window and price basis),
+ * then the full sourced history daily, monthly and yearly.
+ */
+export async function buildExcelWorkbook(
+  tickers: TickerData[],
+  statistics: Statistics[],
+  priceBasis: 'close' | 'adjClose'
+): Promise<Blob> {
   const workbook = new ExcelJS.Workbook();
-  const priceBasis = body.priceBasis === 'adjClose' ? 'adjClose' : 'close';
-  // Keyed by ticker so a stats entry lands on its own ticker's sheet regardless of
-  // the order the two arrays arrive in.
-  const statsByTicker = new Map<string, Statistics>();
-  for (const s of body.statistics ?? []) {
-    if (s?.ticker) statsByTicker.set(s.ticker, s);
-  }
+  // No personal name in the file's properties — the app is the author.
+  workbook.creator = 'Asset Analyzer';
+  workbook.lastModifiedBy = 'Asset Analyzer';
 
+  const statsByTicker = new Map(statistics.map((s) => [s.ticker, s]));
   for (const td of tickers) {
-    if (!td?.ticker || !Array.isArray(td.data) || td.data.length === 0) continue;
-    const data = td.data as StooqDataPoint[];
-    // Summary first, then the underlying series.
+    if (td.data.length === 0) continue;
+    const byDifference = seriesScale(td) !== 'ratio';
     const stats = statsByTicker.get(td.ticker);
     if (stats) {
       addStatsSheet(workbook, `${td.ticker}_stats`, buildStatsRows(stats, { priceBasis }));
     }
-    addSheet(workbook, `${td.ticker}_data`, buildDailyRows(data));
-    addSheet(workbook, `${td.ticker}_monthly`, buildPeriodicRows(data, 'month'));
-    addSheet(workbook, `${td.ticker}_yearly`, buildPeriodicRows(data, 'year'));
-  }
-
-  if (workbook.worksheets.length === 0) {
-    return NextResponse.json({ error: 'No usable ticker data' }, { status: 400 });
+    addSheet(workbook, `${td.ticker}_data`, buildDailyRows(td.data, byDifference), byDifference);
+    addSheet(
+      workbook,
+      `${td.ticker}_monthly`,
+      buildPeriodicRows(td.data, 'month', byDifference),
+      byDifference
+    );
+    addSheet(
+      workbook,
+      `${td.ticker}_yearly`,
+      buildPeriodicRows(td.data, 'year', byDifference),
+      byDifference
+    );
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
-  const filename = `${tickers.map((t) => t.ticker).join('_')}_export.xlsx`;
-
-  return new NextResponse(new Uint8Array(buffer as ArrayBuffer), {
-    status: 200,
-    headers: {
-      'Content-Type':
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="${filename}"`,
-      'Cache-Control': 'no-store',
-    },
+  return new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
 }

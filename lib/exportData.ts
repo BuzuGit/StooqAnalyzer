@@ -1,4 +1,4 @@
-import { StooqDataPoint, Statistics } from './types';
+import { StooqDataPoint, Statistics, ValueStatistics } from './types';
 import { formatDaysAsPeriod } from './statistics';
 
 export interface ExportRow {
@@ -9,8 +9,12 @@ export interface ExportRow {
   close: number;
   adjClose: number | null;
   volume: number;
-  /** Fraction (e.g. 0.0123 = +1.23%) vs the prior row in time; null for the first. */
-  pctChange: number | null;
+  /**
+   * Move vs the prior row in time; null for the first. A fraction (0.0123 = +1.23%)
+   * for a price; for a rate or a series that reaches zero, the plain difference —
+   * a % change of those means nothing.
+   */
+  change: number | null;
 }
 
 /** Value used for the % change / return: prefer adjusted close, fall back to close. */
@@ -18,11 +22,21 @@ function refValue(p: { close: number; adjClose?: number | null }): number {
   return p.adjClose != null ? p.adjClose : p.close;
 }
 
+function changeBetween(
+  prev: StooqDataPoint | undefined,
+  curr: StooqDataPoint,
+  byDifference: boolean
+): number | null {
+  if (!prev) return null;
+  return byDifference ? curr.close - prev.close : refValue(curr) / refValue(prev) - 1;
+}
+
 /**
- * Tab 1 rows: the exact sourced data (ascending by date) plus a % change column
- * computed against the previous day (adj close if present, else close).
+ * Tab 1 rows: the exact sourced data (ascending by date) plus a change column
+ * against the previous day (% on adj close if present, else close — or the plain
+ * difference with `byDifference`).
  */
-export function buildDailyRows(points: StooqDataPoint[]): ExportRow[] {
+export function buildDailyRows(points: StooqDataPoint[], byDifference = false): ExportRow[] {
   const sorted = [...points].sort((a, b) => a.date.localeCompare(b.date));
   return sorted.map((p, i) => ({
     date: p.date,
@@ -32,7 +46,7 @@ export function buildDailyRows(points: StooqDataPoint[]): ExportRow[] {
     close: p.close,
     adjClose: p.adjClose ?? null,
     volume: p.volume,
-    pctChange: i > 0 ? refValue(p) / refValue(sorted[i - 1]) - 1 : null,
+    change: changeBetween(sorted[i - 1], p, byDifference),
   }));
 }
 
@@ -64,6 +78,7 @@ export function buildStatsRows(
   stats: Statistics,
   meta: { priceBasis: 'close' | 'adjClose' }
 ): StatExportRow[] {
+  if (stats.kind === 'value') return buildValueStatsRows(stats);
   const rows: StatExportRow[] = [];
   const pct = (section: string, label: string, value: number, detail?: string | null) =>
     rows.push({ section, label, value: value / 100, kind: 'percent', detail });
@@ -122,6 +137,37 @@ export function buildStatsRows(
   return rows;
 }
 
+/** The panel's VALUES block for a rate or a series that reaches zero, row for row. */
+function buildValueStatsRows(stats: ValueStatistics): StatExportRow[] {
+  const isPercent = stats.scale === 'percent';
+  // A rate of 4.06 is 4.06%: stored as a fraction so Excel's % format reads right.
+  // A change in a rate is percentage points, which no Excel format names — plain number.
+  const level = (label: string, value: number, detail?: string): StatExportRow => ({
+    section: 'VALUES',
+    label,
+    value: isPercent ? value / 100 : value,
+    kind: isPercent ? 'percent' : 'number',
+    detail,
+  });
+  return [
+    { section: 'PERIOD', label: 'Ticker', value: stats.ticker, kind: 'text' },
+    { section: 'PERIOD', label: 'Start date', value: stats.startDate, kind: 'text' },
+    { section: 'PERIOD', label: 'End date', value: stats.endDate, kind: 'text' },
+    { section: 'PERIOD', label: 'Observations', value: stats.totalDays, kind: 'integer' },
+    level('Start', stats.startValue, stats.startDate),
+    level('End', stats.endValue, stats.endDate),
+    {
+      section: 'VALUES',
+      label: isPercent ? 'Change (pp)' : 'Change',
+      value: stats.change,
+      kind: 'number',
+    },
+    level('Average', stats.average),
+    level('Highest', stats.maxValue, stats.maxDate),
+    level('Lowest', stats.minValue, stats.minDate),
+  ];
+}
+
 function periodKey(date: string, granularity: 'month' | 'year'): string {
   // date is YYYY-MM-DD
   return granularity === 'month' ? date.slice(0, 7) : date.slice(0, 4);
@@ -137,7 +183,8 @@ function periodKey(date: string, granularity: 'month' | 'year'): string {
  */
 export function buildPeriodicRows(
   points: StooqDataPoint[],
-  granularity: 'month' | 'year'
+  granularity: 'month' | 'year',
+  byDifference = false
 ): ExportRow[] {
   const sorted = [...points].sort((a, b) => a.date.localeCompare(b.date));
 
@@ -165,7 +212,7 @@ export function buildPeriodicRows(
     close: g.last.close,
     adjClose: g.last.adjClose ?? null,
     volume: g.volumeSum,
-    pctChange: i > 0 ? refValue(g.last) / refValue(asc[i - 1].last) - 1 : null,
+    change: changeBetween(asc[i - 1]?.last, g.last, byDifference),
   }));
 
   // Newest first.
