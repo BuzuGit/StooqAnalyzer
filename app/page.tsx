@@ -3,7 +3,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import TickerInput, { DataSource } from '@/components/TickerInput';
 import { isSourceAvailable } from '@/lib/sources';
-import CaptchaModal from '@/components/CaptchaModal';
 import ThemeToggle from '@/components/ThemeToggle';
 import { PriceBasis, tickersWithBasis, hasAdjClose } from '@/lib/priceBasis';
 import PriceChart, { ChartView } from '@/components/PriceChart';
@@ -28,6 +27,7 @@ import {
   filterDataByDateRange,
   getDateRange,
   calculateReturnsTable,
+  ytdStartDate,
   YearlyData,
 } from '@/lib/statistics';
 import { SeriesScale, seriesScale } from '@/lib/seriesScale';
@@ -171,12 +171,7 @@ export default function Home() {
   const chartRef = useRef<HTMLDivElement>(null);
   const [scrollToChart, setScrollToChart] = useState(false);
 
-  // Stooq CAPTCHA flow state
-  const [stooqSession, setStooqSession] = useState<string | null>(null);
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const [pendingTickers, setPendingTickers] = useState<string[] | null>(null);
-
-  // Whether the loaded data supports adjusted close (Yahoo yes, Stooq no).
+  // Whether the loaded data supports adjusted close (Yahoo yes, NBP or FRED no).
   const adjCloseAvailable = useMemo(() => hasAdjClose(rawTickersData), [rawTickersData]);
 
   // --- Currency: as quoted, or re-priced in PLN (lib/fx) ---
@@ -350,17 +345,11 @@ export default function Home() {
     return result.years;
   }, [filteredTickersData, focusedTickerIndex]);
 
-  // Core loader. For Stooq it may return a "captcha required" result, in which
-  // case we open the CAPTCHA modal and retry once solved (see handleCaptchaSolved).
-  // `restore` carries the dates and focus of a view being reopened; they can only be
-  // applied once the data is in, since they have to fit the dates it actually covers.
+  // Core loader. `restore` carries the dates and focus of a view being reopened; they
+  // can only be applied once the data is in, since they have to fit the dates it
+  // actually covers.
   const loadTickers = useCallback(
-    async (
-      requested: string[],
-      selectedSource: DataSource,
-      sessionToken?: string | null,
-      restore?: ViewState
-    ) => {
+    async (requested: string[], selectedSource: DataSource, restore?: ViewState) => {
       setIsLoading(true);
       setError(null);
       setNotices([]);
@@ -378,14 +367,12 @@ export default function Home() {
         // One request per ticker: each gets the server's full time limit and its own
         // cache entry (adding a ticker to a view re-downloads nothing), responses stay
         // far below Vercel's 4.5 MB cap, and one bad ticker no longer sinks the rest.
-        // Stooq is the exception — its tickers share one CAPTCHA session.
-        const batches = selectedSource === 'stooq' ? [tickers] : tickers.map((t) => [t]);
+        const batches = tickers.map((t) => [t]);
         const results = await mapWithLimit(
           batches,
           PARALLEL_REQUESTS[selectedSource] ?? batches.length,
           async (batch): Promise<ApiResponse> => {
             const params = new URLSearchParams({ tickers: batch.join(','), source: selectedSource });
-            if (selectedSource === 'stooq' && sessionToken) params.set('session', sessionToken);
             try {
               return await readApiResponse(await fetch(`/api/stooq?${params.toString()}`));
             } catch {
@@ -393,15 +380,6 @@ export default function Home() {
             }
           }
         );
-
-        // Stooq needs a human CAPTCHA — remember the request and open the modal.
-        const captcha = results.find((r) => r.captchaRequired && r.sessionToken);
-        if (captcha?.sessionToken) {
-          setPendingTickers(tickers);
-          setCaptchaToken(captcha.sessionToken);
-          setIsLoading(false);
-          return;
-        }
 
         const data = results.flatMap((r) => (r.success && r.data ? r.data : []));
         const failures = results.flatMap((r, i) =>
@@ -462,28 +440,11 @@ export default function Home() {
     setFxProvider(view.fx ?? 'nbp');
     setRestoredTickers(view.tickers.join(', '));
     // A source switched off since the view was saved: show its notice, load nothing.
-    if (isSourceAvailable(view.source)) loadTickers(view.tickers, view.source, null, view);
+    if (isSourceAvailable(view.source)) loadTickers(view.tickers, view.source, view);
   }, [loadTickers]);
 
   const handleSubmit = (tickers: string[], selectedSource: DataSource) => {
-    loadTickers(tickers, selectedSource, stooqSession);
-  };
-
-  // CAPTCHA solved: session is now unlocked — keep the token and retry the request.
-  const handleCaptchaSolved = () => {
-    const token = captchaToken;
-    const tickers = pendingTickers;
-    setCaptchaToken(null);
-    setPendingTickers(null);
-    setStooqSession(token);
-    if (tickers && token) {
-      loadTickers(tickers, 'stooq', token);
-    }
-  };
-
-  const handleCaptchaCancel = () => {
-    setCaptchaToken(null);
-    setPendingTickers(null);
+    loadTickers(tickers, selectedSource);
   };
 
   const handleDateRangeChange = useCallback((startDate: string, endDate: string) => {
@@ -574,6 +535,11 @@ export default function Home() {
   // rolling returns, the monthly returns table. A rate gets none of them; its
   // month-end values table still applies.
   const focusedIsPrice = (scales[focusedTicker] ?? 'ratio') === 'ratio';
+  const ytdStart = useMemo(
+    () =>
+      availableDateRange.maxDate ? ytdStartDate(basisTickersData, availableDateRange.maxDate) : undefined,
+    [basisTickersData, availableDateRange.maxDate]
+  );
   const changesTableData = useMemo(
     () => (focusedIsPrice ? [] : calculateChangesTable(returnsTableData)),
     [focusedIsPrice, returnsTableData]
@@ -635,15 +601,6 @@ export default function Home() {
 
   return (
     <main className="min-h-screen bg-app">
-      {/* Stooq CAPTCHA modal */}
-      {captchaToken && (
-        <CaptchaModal
-          sessionToken={captchaToken}
-          onSolved={handleCaptchaSolved}
-          onCancel={handleCaptchaCancel}
-        />
-      )}
-
       {/* Header */}
       <header className="bg-panel shadow-sm border-b border-line">
         <div className="max-w-7xl mx-auto px-4 py-3 md:py-4 flex items-center justify-between gap-4">
@@ -682,6 +639,7 @@ export default function Home() {
           <DateRangeFilter
             minDate={availableDateRange.minDate}
             maxDate={availableDateRange.maxDate}
+            ytdStart={ytdStart}
             startDate={dateRange.start}
             endDate={dateRange.end}
             onRangeChange={handleDateRangeChange}

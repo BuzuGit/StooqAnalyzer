@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { monthsBefore } from '@/lib/dates';
 
 /**
  * Copy through a temporary selection — the pre-Clipboard-API route. Still allowed in
@@ -26,6 +27,12 @@ function copyBySelection(text: string): boolean {
 interface DateRangeFilterProps {
   minDate: string;
   maxDate: string;
+  /**
+   * Where YTD starts: the last trading day of the prior year, so that day's close is
+   * the base and the window's return equals the YTD return. Comes from the data,
+   * since only it knows which days traded.
+   */
+  ytdStart?: string;
   startDate: string;
   endDate: string;
   onRangeChange: (startDate: string, endDate: string) => void;
@@ -39,6 +46,7 @@ interface DateRangeFilterProps {
 export default function DateRangeFilter({
   minDate,
   maxDate,
+  ytdStart,
   startDate,
   endDate,
   onRangeChange,
@@ -92,45 +100,17 @@ export default function DateRangeFilter({
     onRangeChange(minDate, maxDate);
   };
 
-  // Quick range presets
-  const applyPreset = (months: number) => {
-    const end = new Date(maxDate);
-    const start = new Date(end);
-    start.setMonth(start.getMonth() - months);
-
-    const startStr = start.toISOString().split('T')[0];
-    const clampedStart = startStr < minDate ? minDate : startStr;
-
+  // Quick range presets, from the latest date back to a start on the calendar.
+  const applyStart = (start: string) => {
+    const clampedStart = start < minDate ? minDate : start;
     setLocalStart(clampedStart);
     setLocalEnd(maxDate);
     onRangeChange(clampedStart, maxDate);
   };
-
-  const applyYearPreset = (years: number) => {
-    const end = new Date(maxDate);
-    const start = new Date(end);
-    start.setFullYear(start.getFullYear() - years);
-
-    const startStr = start.toISOString().split('T')[0];
-    const clampedStart = startStr < minDate ? minDate : startStr;
-
-    setLocalStart(clampedStart);
-    setLocalEnd(maxDate);
-    onRangeChange(clampedStart, maxDate);
-  };
-
-  // YTD preset
-  const applyYTD = () => {
-    const end = new Date(maxDate);
-    const start = new Date(end.getFullYear(), 0, 1);
-
-    const startStr = start.toISOString().split('T')[0];
-    const clampedStart = startStr < minDate ? minDate : startStr;
-
-    setLocalStart(clampedStart);
-    setLocalEnd(maxDate);
-    onRangeChange(clampedStart, maxDate);
-  };
+  const applyPreset = (months: number) => applyStart(monthsBefore(maxDate, months));
+  const applyYearPreset = (years: number) => applyStart(monthsBefore(maxDate, years * 12));
+  // From the prior year's last close, so the window's return is the YTD return.
+  const applyYTD = () => applyStart(ytdStart ?? `${Number(maxDate.slice(0, 4)) - 1}-12-31`);
 
   if (!minDate || !maxDate) {
     return null;

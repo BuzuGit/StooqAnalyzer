@@ -143,9 +143,15 @@ export function yahooCandidates(ticker: string): string[] {
 
   // Already Yahoo-native or an explicit exchange suffix — use exactly as given.
   if (t.includes('-') || t.includes('=')) return [t];
+  // Stooq's suffixes, translated to Yahoo's: AAPL.US, IWDA.UK, KGH.PL, 7203.JP, OTP.HU.
+  if (t.endsWith('.US')) return [t.slice(0, -3)]; // US listings are bare on Yahoo
   if (t.endsWith('.UK')) return [t.slice(0, -3) + '.L']; // London
   if (t.endsWith('.PL')) return [t.slice(0, -3) + '.WA']; // Warsaw
-  if (t.endsWith('.V')) return [t.slice(0, -2) + '-USD']; // Stooq crypto notation
+  if (t.endsWith('.JP')) return [t.slice(0, -3) + '.T']; // Tokyo
+  if (t.endsWith('.HU')) return [t.slice(0, -3) + '.BD']; // Budapest
+  // .V is Yahoo's TSX Venture (Canada) — and Stooq's crypto (BTC.V). The listing is
+  // tried first, the coin second.
+  if (t.endsWith('.V')) return [t, t.slice(0, -2) + '-USD'];
   if (t.includes('.')) return [t]; // e.g. KGH.WA, IWDA.L, XYZ.DE
 
   // Bare ticker: try US/global first, then FX, then Warsaw.

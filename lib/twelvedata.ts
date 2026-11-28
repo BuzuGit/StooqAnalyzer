@@ -1,4 +1,4 @@
-import { AssetName, StooqDataPoint } from './types';
+import { AssetName, Series, StooqDataPoint } from './types';
 import { fetchWithTimeout, TickerNotFoundError } from './http';
 
 const TD_BASE = 'https://api.twelvedata.com';
@@ -141,7 +141,10 @@ function applyAdjustedClose(points: StooqDataPoint[], dividends: Map<string, num
  * only returns raw OHLC, so for equities/ETFs we also pull /dividends and /splits
  * and derive an adjusted close (skipped for FX/crypto, which have neither).
  */
-export async function fetchTwelveData(ticker: string): Promise<StooqDataPoint[]> {
+/** Twelve Data's maximum bars per request (and the free tier's ceiling): ~20 years of days. */
+export const TWELVE_DATA_MAX_BARS = 5000;
+
+export async function fetchTwelveData(ticker: string): Promise<Series> {
   const key = process.env.TWELVEDATA_API_KEY;
   if (!key) {
     throw new TwelveDataConfigError(
@@ -155,7 +158,7 @@ export async function fetchTwelveData(ticker: string): Promise<StooqDataPoint[]>
 
   const [ts, divData] = await Promise.all([
     tdGet<TwelveDataResponse>(
-      `/time_series?symbol=${enc}${params}&interval=1day&outputsize=5000&order=ASC&apikey=${encodeURIComponent(key)}`
+      `/time_series?symbol=${enc}${params}&interval=1day&outputsize=${TWELVE_DATA_MAX_BARS}&order=ASC&apikey=${encodeURIComponent(key)}`
     ),
     isFxOrCrypto
       ? Promise.resolve(null)
@@ -195,5 +198,18 @@ export async function fetchTwelveData(ticker: string): Promise<StooqDataPoint[]>
   }
   applyAdjustedClose(data, dividends);
 
-  return data;
+  // A full page of bars means the history was cut off at the limit, not that the
+  // asset only started then — say so rather than let AAPL look like a 2007 listing.
+  const truncated = ts.values.length >= TWELVE_DATA_MAX_BARS && data.length > 0;
+  return {
+    data,
+    ...(truncated
+      ? {
+          notice:
+            `Twelve Data returns at most ${TWELVE_DATA_MAX_BARS.toLocaleString('en-US')} days ` +
+            `(~20 years), so ${ticker.trim().toUpperCase()} starts on ${data[0].date} here. ` +
+            `Yahoo has its full history.`,
+        }
+      : {}),
+  };
 }

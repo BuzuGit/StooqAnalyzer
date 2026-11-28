@@ -686,6 +686,27 @@ export function findExtremes(data: StooqDataPoint[]): {
   return { highPoint, lowPoint };
 }
 
+/**
+ * The last trading day before 1 January of `endDate`'s year — where a YTD window has to
+ * start so its first close is the base and its return is the YTD return. With several
+ * assets on different calendars (Warsaw is closed on 31 December, New York isn't),
+ * the earliest of their prior-year closes, so no asset loses its base. Undefined when
+ * no asset has data before this year.
+ */
+export function ytdStartDate(tickersData: TickerData[], endDate: string): string | undefined {
+  const yearStart = `${endDate.slice(0, 4)}-01-01`;
+  let start: string | undefined;
+  for (const td of tickersData) {
+    let last: string | undefined;
+    for (const point of td.data) {
+      if (point.date >= yearStart) break;
+      last = point.date;
+    }
+    if (last && (start === undefined || last < start)) start = last;
+  }
+  return start;
+}
+
 export function filterDataByDateRange(
   data: StooqDataPoint[],
   startDate: string,

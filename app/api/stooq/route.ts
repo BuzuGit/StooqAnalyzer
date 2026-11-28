@@ -1,10 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  ensureStooqSession,
-  fetchStooqData,
-  StooqBlockedError,
-  StooqCaptchaRequiredError,
-} from '@/lib/stooq';
 import { fetchYahooWithFallback } from '@/lib/yahooFallback';
 import { cached } from '@/lib/seriesCache';
 import { fetchTwelveData, twelveDataName, TwelveDataConfigError } from '@/lib/twelvedata';
@@ -17,6 +11,11 @@ import { UNAVAILABLE_SOURCES } from '@/lib/sources';
 import { TickerNotFoundError } from '@/lib/http';
 import { compactPoints } from '@/lib/seriesPayload';
 
+/**
+ * 'stooq' is still accepted, only to be refused with its explanation (lib/sources):
+ * Stooq denies every download without a valid API key, so its client was removed.
+ * It lives on in git history and the send-stooq-requests-… branch (PR #18).
+ */
 type DataSource = 'stooq' | 'yahoo' | 'twelvedata' | 'google' | 'nbp' | 'fred' | 'gus';
 
 /**
@@ -26,15 +25,21 @@ type DataSource = 'stooq' | 'yahoo' | 'twelvedata' | 'google' | 'nbp' | 'fred' |
 export const maxDuration = 60;
 
 /**
- * Price histories change once a day, so a result is served as-is for an hour, and
- * for a day after that it's still served instantly while a fresh copy downloads in
- * the background (stale-while-revalidate). Vercel's edge honours this, so repeating
- * a view — a reload, a shared link — doesn't run the function at all.
+ * Price histories change once a day, so Vercel's edge serves a result as-is for an
+ * hour, and for a day after that still serves it instantly while a fresh copy
+ * downloads in the background (stale-while-revalidate). Repeating a view — a reload,
+ * a shared link — doesn't run the function at all.
+ *
+ * That policy goes in Vercel-CDN-Cache-Control, which only Vercel's edge reads (and
+ * strips). Browsers get their own Cache-Control saying "always ask": with the
+ * stale-while-revalidate in the plain header, Chrome kept its own copy too and showed
+ * it once on the next visit — yesterday's prices, until a second reload.
  */
 const FRESH_SECONDS = 60 * 60;
 const STALE_SECONDS = 24 * 60 * 60;
 /** A load where a fallback stood in is kept only briefly, so the real source is retried soon. */
 const FALLBACK_SECONDS = 5 * 60;
+const BROWSER_CACHE = 'public, max-age=0, must-revalidate';
 
 /**
  * Per-series memory cache (lib/seriesCache). An empty result isn't kept: it's
@@ -56,17 +61,18 @@ function cachedSeries(
  * The name is a nicety: if its lookup fails, the prices still load without it.
  */
 function withName(
-  fetchData: (ticker: string) => Promise<StooqDataPoint[]>,
+  fetchData: (ticker: string) => Promise<StooqDataPoint[] | Series>,
   nameOf: (ticker: string) => AssetName | Promise<AssetName>
 ): (ticker: string) => Promise<Series> {
   return async (ticker) => {
-    const [data, name] = await Promise.all([
+    const [fetched, name] = await Promise.all([
       fetchData(ticker),
       Promise.resolve()
         .then(() => nameOf(ticker))
         .catch((): AssetName => ({})),
     ]);
-    return { ...name, data };
+    const series: Series = Array.isArray(fetched) ? { data: fetched } : fetched;
+    return { ...name, ...series };
   };
 }
 
@@ -88,7 +94,6 @@ export async function GET(request: NextRequest) {
       : rawSource === 'gus'
       ? 'gus'
       : 'yahoo';
-  const sessionToken = searchParams.get('session') || undefined;
 
   // Switched off in the page — and refused here too, so a direct call can't run it.
   const unavailable = UNAVAILABLE_SOURCES[source];
@@ -130,15 +135,12 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const apiKey = process.env.STOOQ_API_KEY;
-
   try {
-    // Yahoo requests are independent — fetch them in parallel. Stooq must stay
-    // sequential: all tickers share one CAPTCHA-unlocked session and Stooq rate
-    // limits per IP.
     let datasets: Series[];
-    const notices: string[] = [];
+    // Google standing in for Yahoo: worth retrying the real source soon.
+    let fellBack = false;
     if (source === 'yahoo') {
+      // Yahoo requests are independent — fetch them in parallel.
       const results = await Promise.all(
         tickers.map((ticker) =>
           cached(`yahoo:${ticker.trim().toUpperCase()}`, async () => {
@@ -149,7 +151,7 @@ export async function GET(request: NextRequest) {
         )
       );
       datasets = results;
-      for (const result of results) if (result.notice) notices.push(result.notice);
+      fellBack = results.some((result) => result.notice);
     } else if (source === 'twelvedata') {
       const load = withName(fetchTwelveData, twelveDataName);
       datasets = await Promise.all(tickers.map((ticker) => cachedSeries(source, ticker, load)));
@@ -168,30 +170,25 @@ export async function GET(request: NextRequest) {
       for (const ticker of tickers) {
         datasets.push(await cachedSeries(source, ticker, load));
       }
-    } else if (source === 'google') {
-      // The Apps Script proxy serializes on one sheet — fetch sequentially.
+    } else {
+      // Google: the Apps Script proxy serializes on one sheet — fetch sequentially.
       datasets = [];
       for (const ticker of tickers) {
         datasets.push(await cachedSeries(source, ticker, fetchGoogleFinance));
       }
-    } else {
-      const token = await ensureStooqSession(sessionToken);
-      datasets = [];
-      for (const ticker of tickers) {
-        // Stooq's CSVs carry no names.
-        datasets.push({ data: await fetchStooqData(ticker, token, apiKey) });
-      }
     }
 
     const results: TickerData[] = [];
+    const notices: string[] = [];
     for (let i = 0; i < tickers.length; i++) {
-      const { data, name, symbol, kind, currency } = datasets[i];
+      const { data, name, symbol, kind, currency, notice } = datasets[i];
       if (data.length === 0) {
         return NextResponse.json<ApiResponse>(
           { success: false, error: `Invalid ticker or no data: ${tickers[i]}` },
           { status: 404 }
         );
       }
+      if (notice) notices.push(notice);
       results.push({
         ticker: tickers[i].toUpperCase(),
         data: compactPoints(data),
@@ -202,45 +199,21 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Stooq's answer depends on a CAPTCHA session, so it's never shared.
-    const cacheControl =
-      source === 'stooq'
-        ? 'no-store'
-        : notices.length > 0
-        ? `public, s-maxage=${FALLBACK_SECONDS}`
-        : `public, s-maxage=${FRESH_SECONDS}, stale-while-revalidate=${STALE_SECONDS}`;
+    const edgeCache = fellBack
+      ? `max-age=${FALLBACK_SECONDS}`
+      : `max-age=${FRESH_SECONDS}, stale-while-revalidate=${STALE_SECONDS}`;
     return NextResponse.json<ApiResponse>(
       { success: true, data: results, ...(notices.length > 0 ? { notices } : {}) },
-      { headers: { 'Cache-Control': cacheControl } }
+      { headers: { 'Cache-Control': BROWSER_CACHE, 'Vercel-CDN-Cache-Control': edgeCache } }
     );
   } catch (error) {
     console.error('Error fetching market data:', error);
-
-    // Stooq needs a human to solve a CAPTCHA — tell the client how to do it.
-    if (error instanceof StooqCaptchaRequiredError) {
-      return NextResponse.json<ApiResponse>(
-        {
-          success: false,
-          captchaRequired: true,
-          sessionToken: error.token,
-          error: 'Stooq requires solving a CAPTCHA to download data.',
-        },
-        { status: 200 }
-      );
-    }
 
     // A typo or an unlisted instrument: the source answered, it just has no such ticker.
     if (error instanceof TickerNotFoundError) {
       return NextResponse.json<ApiResponse>(
         { success: false, error: error.message },
         { status: 404 }
-      );
-    }
-
-    if (error instanceof StooqBlockedError) {
-      return NextResponse.json<ApiResponse>(
-        { success: false, error: error.message },
-        { status: 503 }
       );
     }
 
