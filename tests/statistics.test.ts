@@ -7,6 +7,7 @@ import {
   calculateStatistics,
   calculateTrendFollowingAnalysis,
   calculateValueStatistics,
+  getDateRange,
   inferPeriodsPerYear,
   normalizeDataForChart,
 } from '../lib/statistics';
@@ -149,6 +150,22 @@ describe('normalizeDataForChart', () => {
     const rows = normalizeDataForChart(tickers, new Set(['A']));
     close(rows[1].A as number, 110);
     assert.equal(rows[1].B, 5);
+  });
+
+  it('charts the rest when a slow series has no point in view (monthly CPI over one month)', () => {
+    const rows = normalizeDataForChart([{ ticker: 'CPI', data: [] }, ...tickers]);
+    close(rows[1].A as number, 110, 1e-9);
+    assert.equal('CPI' in rows[1], false);
+  });
+});
+
+describe('getDateRange', () => {
+  it('starts where every series has begun and ends at the latest date any reaches', () => {
+    const daily = { ticker: 'SPY', data: series(businessDays('2026-08-03', 85), businessDays('2026-08-03', 85).map(() => 1)) };
+    const monthly = { ticker: 'CPI', data: series(monthStarts(2026, 1, 10), Array(10).fill(1)) };
+    // A monthly series ends weeks before a daily one; the comparison mustn't end with it.
+    assert.deepEqual(getDateRange([daily, monthly]), { minDate: '2026-08-03', maxDate: daily.data[84].date });
+    assert.deepEqual(getDateRange([]), { minDate: '', maxDate: '' });
   });
 });
 

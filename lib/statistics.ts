@@ -493,15 +493,18 @@ export function normalizeDataForChart(
   tickersData: TickerData[],
   indexed: boolean | Set<string> = true
 ): ChartDataPoint[] {
-  if (tickersData.length === 0) return [];
   const rebase = (ticker: string) =>
     tickersData.length > 1 && (indexed === true || (indexed instanceof Set && indexed.has(ticker)));
+  // A short window can hold no point of a slow series (monthly CPI over the last
+  // month); it is simply absent from the chart, and the rest are merged without it.
+  const present = tickersData.filter((td) => td.data.length > 0);
+  if (present.length === 0) return [];
 
   // Find the earliest common date across all tickers
   const allDates = new Set<string>();
   const tickerDateMap = new Map<string, Map<string, number>>();
 
-  for (const tickerData of tickersData) {
+  for (const tickerData of present) {
     const dateMap = new Map<string, number>();
     for (const point of tickerData.data) {
       allDates.add(point.date);
@@ -516,7 +519,7 @@ export function normalizeDataForChart(
   // Find first date where all tickers have data
   let commonStartDate: string | null = null;
   for (const date of sortedDates) {
-    const allHaveData = tickersData.every(td =>
+    const allHaveData = present.every(td =>
       tickerDateMap.get(td.ticker)?.has(date)
     );
     if (allHaveData) {
@@ -527,12 +530,12 @@ export function normalizeDataForChart(
 
   if (!commonStartDate) {
     // Fall back to first date of first ticker
-    commonStartDate = tickersData[0].data[0].date;
+    commonStartDate = present[0].data[0].date;
   }
 
   // Get base prices for normalization
   const basePrices = new Map<string, number>();
-  for (const tickerData of tickersData) {
+  for (const tickerData of present) {
     const dateMap = tickerDateMap.get(tickerData.ticker)!;
     const basePrice = dateMap.get(commonStartDate) || tickerData.data[0].close;
     basePrices.set(tickerData.ticker, basePrice);
@@ -546,7 +549,7 @@ export function normalizeDataForChart(
     const date = sortedDates[i];
     const point: ChartDataPoint = { date };
 
-    for (const tickerData of tickersData) {
+    for (const tickerData of present) {
       const dateMap = tickerDateMap.get(tickerData.ticker)!;
       const price = dateMap.get(date);
       const basePrice = basePrices.get(tickerData.ticker)!;
@@ -716,24 +719,22 @@ export function filterDataByDateRange(
   return data.filter((point) => point.date >= startDate && point.date <= endDate);
 }
 
+/**
+ * The dates a comparison can show: from the first date every series has started
+ * (so they can be indexed together) to the latest date any of them reaches. A monthly
+ * series (CPI) ends weeks before a daily price, and ending there would cut every
+ * price's statistics short; it just ends earlier on the chart instead.
+ */
 export function getDateRange(tickersData: TickerData[]): { minDate: string; maxDate: string } {
-  if (tickersData.length === 0) {
-    return { minDate: '', maxDate: '' };
-  }
-
-  let minDate = tickersData[0].data[0]?.date || '';
-  let maxDate = tickersData[0].data[tickersData[0].data.length - 1]?.date || '';
-
+  let minDate = '';
+  let maxDate = '';
   for (const tickerData of tickersData) {
-    if (tickerData.data.length > 0) {
-      const firstDate = tickerData.data[0].date;
-      const lastDate = tickerData.data[tickerData.data.length - 1].date;
-
-      if (firstDate > minDate) minDate = firstDate;
-      if (lastDate < maxDate) maxDate = lastDate;
-    }
+    if (tickerData.data.length === 0) continue;
+    const firstDate = tickerData.data[0].date;
+    const lastDate = tickerData.data[tickerData.data.length - 1].date;
+    if (firstDate > minDate) minDate = firstDate;
+    if (lastDate > maxDate) maxDate = lastDate;
   }
-
   return { minDate, maxDate };
 }
 
