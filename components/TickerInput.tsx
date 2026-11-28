@@ -54,76 +54,449 @@ interface TickerInputProps {
   compactOnPhone?: boolean;
 }
 
-const EXAMPLES: Record<DataSource, { label: string; value: string }[]> = {
+interface Example {
+  label: string;
+  value: string;
+}
+
+/**
+ * Example chips per source, in groups. The first group is shown as it is; the rest
+ * open behind "+N more", so a long list doesn't push the chart down. Every symbol
+ * here was checked against the live API (2026-11-28) — keep it that way when adding.
+ */
+const EXAMPLES: Record<DataSource, { title: string; items: Example[] }[]> = {
   // Switched off (lib/sources), so no examples to offer.
   stooq: [],
   yahoo: [
-    { label: 'KGH.WA', value: 'KGH.WA' },
-    { label: 'PKO.WA', value: 'PKO.WA' },
-    { label: 'ETFBW20TR.WA', value: 'ETFBW20TR.WA' },
-    { label: 'USDPLN=X', value: 'USDPLN=X' },
-    { label: 'BTC-USD', value: 'BTC-USD' },
-    { label: 'IWDA.L', value: 'IWDA.L' },
-    { label: 'CSPX.L', value: 'CSPX.L' },
-    { label: 'AAPL', value: 'AAPL' },
-    { label: 'GLD', value: 'GLD' },
-    { label: 'GC=F', value: 'GC=F' },
-    { label: 'QQQ', value: 'QQQ' },
-    { label: 'ES3.SI', value: 'ES3.SI' },
-    { label: 'SPY + 10y yield (FRED)', value: 'SPY, fred:DGS10' },
-    { label: 'KGH.WA + Polish CPI (GUS)', value: 'KGH.WA, gus:CPI' },
+    {
+      title: 'Popular',
+      items: [
+        { label: 'SPY (S&P 500)', value: 'SPY' },
+        { label: 'VWRA.L (All-World)', value: 'VWRA.L' },
+        { label: 'KGH.WA', value: 'KGH.WA' },
+        { label: 'GC=F (gold)', value: 'GC=F' },
+        { label: 'SPY vs Fed funds rate (FRED)', value: 'SPY, fred:FEDFUNDS' },
+      ],
+    },
+    {
+      title: 'UCITS ETFs',
+      items: [
+        { label: 'VWCE.DE (All-World, EUR)', value: 'VWCE.DE' },
+        { label: 'IWDA.L (MSCI World)', value: 'IWDA.L' },
+        { label: 'IWDA.AS (MSCI World, EUR)', value: 'IWDA.AS' },
+        { label: 'IUSQ.DE (MSCI ACWI)', value: 'IUSQ.DE' },
+        { label: 'EIMI.L (emerging markets)', value: 'EIMI.L' },
+        { label: 'CSPX.L (S&P 500)', value: 'CSPX.L' },
+        { label: 'VUAA.L (S&P 500, Vanguard)', value: 'VUAA.L' },
+        { label: 'CNDX.L (Nasdaq-100)', value: 'CNDX.L' },
+        { label: 'IB01.L (US T-bills)', value: 'IB01.L' },
+        { label: 'SGLN.L (physical gold)', value: 'SGLN.L' },
+        { label: '4GLD.DE (Xetra-Gold)', value: '4GLD.DE' },
+        { label: 'SSLN.L (physical silver)', value: 'SSLN.L' },
+        { label: 'World vs EM vs S&P 500', value: 'VWRA.L, EIMI.L, CSPX.L' },
+      ],
+    },
+    {
+      title: 'Warsaw',
+      items: [
+        { label: 'PKO.WA', value: 'PKO.WA' },
+        { label: 'PKN.WA (Orlen)', value: 'PKN.WA' },
+        { label: 'CDR.WA (CD Projekt)', value: 'CDR.WA' },
+        { label: 'ALE.WA (Allegro)', value: 'ALE.WA' },
+        { label: 'PZU.WA', value: 'PZU.WA' },
+        { label: 'DNP.WA (Dino)', value: 'DNP.WA' },
+        { label: 'LPP.WA', value: 'LPP.WA' },
+        { label: 'ETFBW20TR.WA (WIG20TR ETF)', value: 'ETFBW20TR.WA' },
+        { label: 'ETFBM40TR.WA (mWIG40TR ETF)', value: 'ETFBM40TR.WA' },
+        { label: 'ETFBSPXPL.WA (S&P 500, PLN-hedged)', value: 'ETFBSPXPL.WA' },
+        { label: 'ETFBNDXPL.WA (Nasdaq-100, PLN-hedged)', value: 'ETFBNDXPL.WA' },
+        { label: 'Hedged vs unhedged S&P 500', value: 'ETFBSPXPL.WA, CSPX.L' },
+      ],
+    },
+    {
+      title: 'US',
+      items: [
+        { label: 'QQQ (Nasdaq-100)', value: 'QQQ' },
+        { label: 'VTI (total market)', value: 'VTI' },
+        { label: 'AAPL', value: 'AAPL' },
+        { label: 'MSFT', value: 'MSFT' },
+        { label: 'NVDA', value: 'NVDA' },
+        { label: 'TSLA', value: 'TSLA' },
+        { label: 'BRK-B (Berkshire)', value: 'BRK-B' },
+        { label: 'TLT (20y+ Treasuries)', value: 'TLT' },
+        { label: 'IEF (7–10y Treasuries)', value: 'IEF' },
+        { label: 'HYG (high yield)', value: 'HYG' },
+        { label: 'VNQ (REITs)', value: 'VNQ' },
+        { label: 'Stocks vs bonds', value: 'SPY, TLT' },
+      ],
+    },
+    {
+      title: 'Indices',
+      items: [
+        { label: '^GSPC (S&P 500, since 1970)', value: '^GSPC' },
+        { label: '^NDX (Nasdaq-100)', value: '^NDX' },
+        { label: '^DJI (Dow Jones)', value: '^DJI' },
+        { label: '^STOXX50E (Euro Stoxx 50)', value: '^STOXX50E' },
+        { label: '^GDAXI (DAX)', value: '^GDAXI' },
+        { label: '^FTSE (FTSE 100)', value: '^FTSE' },
+        { label: '^N225 (Nikkei 225)', value: '^N225' },
+        { label: '^VIX (volatility)', value: '^VIX' },
+        { label: 'ES3.SI (Straits Times ETF)', value: 'ES3.SI' },
+        { label: 'US vs Europe vs Japan', value: '^GSPC, ^STOXX50E, ^N225' },
+      ],
+    },
+    {
+      title: 'Metals & commodities',
+      items: [
+        { label: 'Gold spot, USD/oz (Twelve Data)', value: 'twelvedata:XAUUSD=X' },
+        { label: 'Gold spot, USD/g (NBP fixing)', value: 'nbp:XAUUSD' },
+        { label: 'SI=F (silver)', value: 'SI=F' },
+        { label: 'PL=F (platinum)', value: 'PL=F' },
+        { label: 'HG=F (copper)', value: 'HG=F' },
+        { label: 'CL=F (WTI crude)', value: 'CL=F' },
+        { label: 'BZ=F (Brent crude)', value: 'BZ=F' },
+        { label: 'NG=F (natural gas)', value: 'NG=F' },
+        { label: 'ZW=F (wheat)', value: 'ZW=F' },
+        { label: 'ZC=F (corn)', value: 'ZC=F' },
+        { label: 'KC=F (coffee)', value: 'KC=F' },
+        { label: 'CC=F (cocoa)', value: 'CC=F' },
+        { label: 'GLD (gold ETF)', value: 'GLD' },
+        { label: 'IAU (gold ETF)', value: 'IAU' },
+        { label: 'SLV (silver ETF)', value: 'SLV' },
+        { label: 'DBC (commodity basket)', value: 'DBC' },
+        { label: 'Gold vs silver vs platinum', value: 'GC=F, SI=F, PL=F' },
+        { label: 'Copper vs KGHM', value: 'HG=F, KGH.WA' },
+        { label: 'Gold: futures vs NBP fixing', value: 'GC=F, nbp:XAUUSD' },
+      ],
+    },
+    {
+      title: 'Crypto & FX',
+      items: [
+        { label: 'BTC-USD', value: 'BTC-USD' },
+        { label: 'ETH-USD', value: 'ETH-USD' },
+        { label: 'SOL-USD', value: 'SOL-USD' },
+        { label: 'USDPLN=X', value: 'USDPLN=X' },
+        { label: 'EURPLN=X', value: 'EURPLN=X' },
+        { label: 'CHFPLN=X', value: 'CHFPLN=X' },
+        { label: 'EURUSD=X', value: 'EURUSD=X' },
+        { label: 'DX-Y.NYB (dollar index)', value: 'DX-Y.NYB' },
+        { label: 'Bitcoin vs gold', value: 'BTC-USD, GC=F' },
+      ],
+    },
+    {
+      title: 'Against a rate or index from another source',
+      items: [
+        { label: 'SPY vs 10y yield (FRED)', value: 'SPY, fred:DGS10' },
+        { label: 'Gold vs US real yield (FRED)', value: 'GC=F, fred:DFII10' },
+        { label: 'TLT vs 30y yield (FRED)', value: 'TLT, fred:DGS30' },
+        { label: 'Bitcoin vs US money supply (FRED)', value: 'BTC-USD, fred:M2SL' },
+        { label: 'Oil vs inflation expectations (FRED)', value: 'CL=F, fred:T10YIE' },
+        { label: 'EM stocks vs the dollar (FRED)', value: 'EIMI.L, fred:DTWEXBGS' },
+        { label: 'KGH.WA vs Polish CPI (GUS)', value: 'KGH.WA, gus:CPI' },
+        { label: 'WIG20 vs Polish inflation (GUS)', value: 'ETFBW20TR.WA, gus:CPI_YOY' },
+        { label: 'PKO vs Polish 3-month rate (FRED)', value: 'PKO.WA, fred:IR3TIB01PLM156N' },
+        { label: 'World ETF vs Polish prices (GUS)', value: 'VWRA.L, gus:CPI' },
+        { label: 'USDPLN: Yahoo vs NBP', value: 'USDPLN=X, nbp:USDPLN' },
+      ],
+    },
   ],
   twelvedata: [
-    { label: 'AAPL', value: 'AAPL' },
-    { label: 'MSFT', value: 'MSFT' },
-    { label: 'QQQ', value: 'QQQ' },
-    { label: 'GLD', value: 'GLD' },
-    { label: 'BTC-USD', value: 'BTC-USD' },
-    { label: 'USDPLN=X', value: 'USDPLN=X' },
+    {
+      title: 'Popular',
+      items: [
+        { label: 'AAPL', value: 'AAPL' },
+        { label: 'SPY', value: 'SPY' },
+        { label: 'NVDA', value: 'NVDA' },
+        { label: 'XAUUSD=X (gold spot)', value: 'XAUUSD=X' },
+        { label: 'AAPL vs 10y yield (FRED)', value: 'AAPL, fred:DGS10' },
+      ],
+    },
+    {
+      title: 'Stocks',
+      items: [
+        { label: 'MSFT', value: 'MSFT' },
+        { label: 'AMZN', value: 'AMZN' },
+        { label: 'GOOGL', value: 'GOOGL' },
+        { label: 'META', value: 'META' },
+        { label: 'TSLA', value: 'TSLA' },
+        { label: 'JPM', value: 'JPM' },
+        { label: 'XOM', value: 'XOM' },
+        { label: 'KO', value: 'KO' },
+        { label: 'Magnificent three', value: 'AAPL, MSFT, NVDA' },
+      ],
+    },
+    {
+      title: 'ETFs',
+      items: [
+        { label: 'QQQ', value: 'QQQ' },
+        { label: 'VOO', value: 'VOO' },
+        { label: 'VTI', value: 'VTI' },
+        { label: 'GLD (gold)', value: 'GLD' },
+        { label: 'SLV (silver)', value: 'SLV' },
+        { label: 'TLT (20y+ Treasuries)', value: 'TLT' },
+      ],
+    },
+    {
+      title: 'Crypto & FX',
+      items: [
+        { label: 'BTC-USD', value: 'BTC-USD' },
+        { label: 'ETH-USD', value: 'ETH-USD' },
+        { label: 'USDPLN=X', value: 'USDPLN=X' },
+        { label: 'EURUSD=X', value: 'EURUSD=X' },
+        { label: 'Gold spot vs Bitcoin', value: 'XAUUSD=X, BTC-USD' },
+      ],
+    },
+    {
+      title: 'Against another source',
+      items: [
+        { label: 'SPY vs Fed funds rate (FRED)', value: 'SPY, fred:FEDFUNDS' },
+        { label: 'Gold spot vs US real yield (FRED)', value: 'XAUUSD=X, fred:DFII10' },
+        { label: 'XOM vs WTI crude (FRED)', value: 'XOM, fred:DCOILWTICO' },
+        { label: 'GLD vs NBP gold fixing', value: 'GLD, nbp:XAUUSD' },
+        { label: 'NVDA: Twelve Data vs Yahoo', value: 'NVDA, yahoo:NVDA' },
+      ],
+    },
   ],
   google: [
-    { label: 'WSE:WIG20', value: 'WSE:WIG20' },
-    { label: 'LON:VWRA', value: 'LON:VWRA' },
-    { label: 'NYSEARCA:GLD', value: 'NYSEARCA:GLD' },
-    { label: 'CURRENCY:BTCUSD', value: 'CURRENCY:BTCUSD' },
-    { label: 'WSE:ETFBM40TR', value: 'WSE:ETFBM40TR' },
+    {
+      title: 'Popular',
+      items: [
+        { label: 'WSE:WIG20', value: 'WSE:WIG20' },
+        { label: 'WSE:KGH', value: 'WSE:KGH' },
+        { label: 'LON:VWRA', value: 'LON:VWRA' },
+        { label: 'INDEXSP:.INX (S&P 500)', value: 'INDEXSP:.INX' },
+        { label: 'WIG20 vs Polish inflation (GUS)', value: 'WSE:WIG20, gus:CPI_YOY' },
+      ],
+    },
+    {
+      title: 'Warsaw',
+      items: [
+        { label: 'WSE:WIG', value: 'WSE:WIG' },
+        { label: 'WSE:MWIG40', value: 'WSE:MWIG40' },
+        { label: 'WSE:SWIG80', value: 'WSE:SWIG80' },
+        { label: 'WSE:PKO', value: 'WSE:PKO' },
+        { label: 'WSE:CDR', value: 'WSE:CDR' },
+        { label: 'Large vs mid vs small caps', value: 'WSE:WIG20, WSE:MWIG40, WSE:SWIG80' },
+      ],
+    },
+    {
+      title: 'ETFs & stocks',
+      items: [
+        { label: 'AMS:IWDA (MSCI World)', value: 'AMS:IWDA' },
+        { label: 'LON:EIMI (emerging markets)', value: 'LON:EIMI' },
+        { label: 'LON:CSPX (S&P 500)', value: 'LON:CSPX' },
+        { label: 'NYSEARCA:SPY', value: 'NYSEARCA:SPY' },
+        { label: 'NYSEARCA:GLD (gold)', value: 'NYSEARCA:GLD' },
+        { label: 'NASDAQ:AAPL', value: 'NASDAQ:AAPL' },
+        { label: 'NASDAQ:NVDA', value: 'NASDAQ:NVDA' },
+      ],
+    },
+    {
+      title: 'Indices',
+      items: [
+        { label: 'INDEXNASDAQ:.IXIC (Nasdaq)', value: 'INDEXNASDAQ:.IXIC' },
+        { label: 'INDEXDJX:.DJI (Dow Jones)', value: 'INDEXDJX:.DJI' },
+        { label: 'INDEXDB:DAX', value: 'INDEXDB:DAX' },
+        { label: 'INDEXFTSE:UKX (FTSE 100)', value: 'INDEXFTSE:UKX' },
+        { label: 'INDEXNIKKEI:NI225 (Nikkei)', value: 'INDEXNIKKEI:NI225' },
+      ],
+    },
+    {
+      title: 'FX & crypto',
+      items: [
+        { label: 'CURRENCY:BTCUSD', value: 'CURRENCY:BTCUSD' },
+        { label: 'CURRENCY:ETHUSD', value: 'CURRENCY:ETHUSD' },
+        { label: 'CURRENCY:USDPLN', value: 'CURRENCY:USDPLN' },
+        { label: 'CURRENCY:EURPLN', value: 'CURRENCY:EURPLN' },
+      ],
+    },
+    {
+      title: 'Against another source',
+      items: [
+        { label: 'WIG vs Polish 10y yield (FRED)', value: 'WSE:WIG, fred:IRLTLT01PLM156N' },
+        { label: 'S&P 500 vs Fed funds rate (FRED)', value: 'INDEXSP:.INX, fred:FEDFUNDS' },
+        { label: 'WIG20 index vs its ETF (Yahoo)', value: 'WSE:WIG20, yahoo:ETFBW20TR.WA' },
+      ],
+    },
   ],
   nbp: [
-    { label: 'USDPLN', value: 'USDPLN' },
-    { label: 'EURPLN', value: 'EURPLN' },
-    { label: 'GBPPLN', value: 'GBPPLN' },
-    { label: 'CHFPLN', value: 'CHFPLN' },
-    { label: 'JPYPLN', value: 'JPYPLN' },
-    { label: 'XAUPLN (gold, PLN/g)', value: 'XAUPLN' },
-    { label: 'EURUSD (cross)', value: 'EURUSD' },
-    { label: 'PLNUSD (inverse)', value: 'PLNUSD' },
-    { label: 'USD vs EUR vs CHF', value: 'USDPLN,EURPLN,CHFPLN' },
+    {
+      title: 'Popular',
+      items: [
+        { label: 'USDPLN', value: 'USDPLN' },
+        { label: 'EURPLN', value: 'EURPLN' },
+        { label: 'CHFPLN', value: 'CHFPLN' },
+        { label: 'XAUPLN (gold, PLN/g)', value: 'XAUPLN' },
+        { label: 'USD vs EUR vs CHF', value: 'USDPLN,EURPLN,CHFPLN' },
+      ],
+    },
+    {
+      title: 'Against the złoty',
+      items: [
+        { label: 'GBPPLN', value: 'GBPPLN' },
+        { label: 'JPYPLN', value: 'JPYPLN' },
+        { label: 'CNYPLN', value: 'CNYPLN' },
+        { label: 'CZKPLN', value: 'CZKPLN' },
+        { label: 'HUFPLN', value: 'HUFPLN' },
+        { label: 'NOKPLN', value: 'NOKPLN' },
+        { label: 'SEKPLN', value: 'SEKPLN' },
+        { label: 'DKKPLN', value: 'DKKPLN' },
+        { label: 'CADPLN', value: 'CADPLN' },
+        { label: 'AUDPLN', value: 'AUDPLN' },
+        { label: 'TRYPLN', value: 'TRYPLN' },
+        { label: 'UAHPLN', value: 'UAHPLN' },
+        { label: 'Region: CZK vs HUF', value: 'CZKPLN,HUFPLN' },
+      ],
+    },
+    {
+      title: 'Gold & crosses',
+      items: [
+        { label: 'XAUUSD (gold, USD/g)', value: 'XAUUSD' },
+        { label: 'XAUEUR (gold, EUR/g)', value: 'XAUEUR' },
+        { label: 'EURUSD (cross)', value: 'EURUSD' },
+        { label: 'GBPUSD (cross)', value: 'GBPUSD' },
+        { label: 'USDJPY (cross)', value: 'USDJPY' },
+        { label: 'EURCHF (cross)', value: 'EURCHF' },
+        { label: 'PLNUSD (inverse)', value: 'PLNUSD' },
+        { label: 'Gold in PLN vs USD vs EUR', value: 'XAUPLN,XAUUSD,XAUEUR' },
+      ],
+    },
+    {
+      title: 'Against another source',
+      items: [
+        { label: 'USDPLN: NBP vs Yahoo', value: 'USDPLN, yahoo:USDPLN=X' },
+        { label: 'Gold in PLN vs Polish CPI (GUS)', value: 'XAUPLN, gus:CPI' },
+        { label: 'EURPLN vs ECB deposit rate (FRED)', value: 'EURPLN, fred:ECBDFR' },
+        { label: 'CHFPLN vs Polish 3-month rate (FRED)', value: 'CHFPLN, fred:IR3TIB01PLM156N' },
+        { label: 'USDPLN vs dollar index (FRED)', value: 'USDPLN, fred:DTWEXBGS' },
+        { label: 'Gold fixing vs futures (Yahoo)', value: 'XAUUSD, yahoo:GC=F' },
+      ],
+    },
   ],
   gus: [
-    { label: 'CPI (price level, monthly since 1982)', value: 'CPI' },
-    { label: 'CPI_YOY (inflation, % y/y)', value: 'CPI_YOY' },
-    { label: 'CPI_MOM (inflation, % m/m)', value: 'CPI_MOM' },
-    { label: 'CPI_ANNUAL (price level since 1950)', value: 'CPI_ANNUAL' },
-    { label: 'CPI_ANNUAL_YOY (annual inflation since 1950)', value: 'CPI_ANNUAL_YOY' },
-    { label: 'CPI + WIG20 ETF (Yahoo)', value: 'CPI, yahoo:ETFBW20TR.WA' },
+    {
+      title: 'Series',
+      items: [
+        { label: 'CPI (price level, monthly since 1982)', value: 'CPI' },
+        { label: 'CPI_YOY (inflation, % y/y)', value: 'CPI_YOY' },
+        { label: 'CPI_MOM (inflation, % m/m)', value: 'CPI_MOM' },
+        { label: 'CPI_ANNUAL (price level since 1950)', value: 'CPI_ANNUAL' },
+        { label: 'CPI_ANNUAL_YOY (annual inflation since 1950)', value: 'CPI_ANNUAL_YOY' },
+      ],
+    },
+    {
+      title: 'Against another source',
+      items: [
+        { label: 'Inflation vs Polish 10y yield (FRED)', value: 'CPI_YOY, fred:IRLTLT01PLM156N' },
+        { label: 'Inflation vs Polish 3-month rate (FRED)', value: 'CPI_YOY, fred:IR3TIB01PLM156N' },
+        { label: 'Polish vs US prices (FRED)', value: 'CPI, fred:CPIAUCSL' },
+        { label: 'Polish vs euro-area prices (FRED)', value: 'CPI, fred:CP0000EZ19M086NEST' },
+        { label: 'Prices vs gold in PLN (NBP)', value: 'CPI, nbp:XAUPLN' },
+        { label: 'Prices vs WIG20 ETF (Yahoo)', value: 'CPI, yahoo:ETFBW20TR.WA' },
+        { label: 'Prices vs PKO (Yahoo)', value: 'CPI, yahoo:PKO.WA' },
+        { label: 'Prices vs World ETF (Yahoo)', value: 'CPI, yahoo:VWRA.L' },
+        { label: 'Inflation vs EURPLN (NBP)', value: 'CPI_YOY, nbp:EURPLN' },
+      ],
+    },
   ],
   fred: [
-    { label: 'CPIAUCSL (US CPI, seas. adj.)', value: 'CPIAUCSL' },
-    { label: 'CPIAUCNS (US CPI, not adj.)', value: 'CPIAUCNS' },
-    { label: 'NASDAQCOM (since 1971)', value: 'NASDAQCOM' },
-    { label: 'SP500 (10y only)', value: 'SP500' },
-    { label: 'M2SL (money supply)', value: 'M2SL' },
-    { label: 'WALCL (Fed balance sheet)', value: 'WALCL' },
-    { label: 'DGS10 (10y yield)', value: 'DGS10' },
-    { label: 'T10YIE (10y breakeven)', value: 'T10YIE' },
-    { label: 'UNRATE (unemployment)', value: 'UNRATE' },
-    { label: 'GDPC1 (real GDP)', value: 'GDPC1' },
-    { label: 'VIXCLS (VIX)', value: 'VIXCLS' },
-    { label: 'DTWEXBGS (dollar index)', value: 'DTWEXBGS' },
-    { label: 'Nasdaq vs CPI', value: 'NASDAQCOM,CPIAUCSL' },
-    { label: 'US CPI vs Polish CPI (GUS)', value: 'CPIAUCSL, gus:CPI' },
+    {
+      title: 'Popular',
+      items: [
+        { label: 'CPIAUCSL (US CPI)', value: 'CPIAUCSL' },
+        { label: 'FEDFUNDS (Fed funds rate)', value: 'FEDFUNDS' },
+        { label: 'DGS10 (10y yield)', value: 'DGS10' },
+        { label: 'NASDAQCOM (since 1971)', value: 'NASDAQCOM' },
+        { label: 'Nasdaq vs CPI', value: 'NASDAQCOM,CPIAUCSL' },
+      ],
+    },
+    {
+      title: 'Rates & yields',
+      items: [
+        { label: 'DFF (Fed funds, daily)', value: 'DFF' },
+        { label: 'DGS2 (2y yield)', value: 'DGS2' },
+        { label: 'DGS30 (30y yield)', value: 'DGS30' },
+        { label: 'T10Y2Y (yield curve 10y−2y)', value: 'T10Y2Y' },
+        { label: 'DFII10 (10y real yield)', value: 'DFII10' },
+        { label: 'T10YIE (10y breakeven)', value: 'T10YIE' },
+        { label: 'MORTGAGE30US (30y mortgage)', value: 'MORTGAGE30US' },
+        { label: 'BAMLH0A0HYM2 (high-yield spread, 3y only)', value: 'BAMLH0A0HYM2' },
+        { label: 'ECBDFR (ECB deposit rate)', value: 'ECBDFR' },
+        { label: 'IRLTLT01PLM156N (Poland 10y)', value: 'IRLTLT01PLM156N' },
+        { label: 'IR3TIB01PLM156N (Poland 3-month)', value: 'IR3TIB01PLM156N' },
+        { label: 'IRLTLT01DEM156N (Germany 10y)', value: 'IRLTLT01DEM156N' },
+        { label: 'Yield curve: 2y vs 10y', value: 'DGS2,DGS10' },
+        { label: 'Fed vs ECB', value: 'FEDFUNDS,ECBDFR' },
+        { label: '10y: US vs Poland vs Germany', value: 'DGS10,IRLTLT01PLM156N,IRLTLT01DEM156N' },
+      ],
+    },
+    {
+      title: 'Prices & money',
+      items: [
+        { label: 'CPIAUCNS (US CPI, not adj., since 1913)', value: 'CPIAUCNS' },
+        { label: 'CPILFESL (core CPI)', value: 'CPILFESL' },
+        { label: 'PCEPILFE (core PCE)', value: 'PCEPILFE' },
+        { label: 'CP0000EZ19M086NEST (euro-area HICP)', value: 'CP0000EZ19M086NEST' },
+        { label: 'CSUSHPINSA (US home prices)', value: 'CSUSHPINSA' },
+        { label: 'M2SL (money supply)', value: 'M2SL' },
+        { label: 'BOGMBASE (monetary base)', value: 'BOGMBASE' },
+        { label: 'WALCL (Fed balance sheet)', value: 'WALCL' },
+        { label: 'RRPONTSYD (reverse repo)', value: 'RRPONTSYD' },
+        { label: 'Home prices vs CPI', value: 'CSUSHPINSA,CPIAUCSL' },
+        { label: 'Fed balance sheet vs Nasdaq', value: 'WALCL,NASDAQCOM' },
+      ],
+    },
+    {
+      title: 'Economy',
+      items: [
+        { label: 'GDPC1 (real GDP)', value: 'GDPC1' },
+        { label: 'A191RL1Q225SBEA (GDP growth %)', value: 'A191RL1Q225SBEA' },
+        { label: 'UNRATE (unemployment)', value: 'UNRATE' },
+        { label: 'PAYEMS (payrolls)', value: 'PAYEMS' },
+        { label: 'ICSA (jobless claims)', value: 'ICSA' },
+        { label: 'INDPRO (industrial production)', value: 'INDPRO' },
+        { label: 'HOUST (housing starts)', value: 'HOUST' },
+        { label: 'RSAFS (retail sales)', value: 'RSAFS' },
+        { label: 'UMCSENT (consumer sentiment)', value: 'UMCSENT' },
+        { label: 'GFDEGDQ188S (debt to GDP)', value: 'GFDEGDQ188S' },
+        { label: 'NFCI (financial conditions)', value: 'NFCI' },
+        { label: 'Unemployment vs Fed funds', value: 'UNRATE,FEDFUNDS' },
+      ],
+    },
+    {
+      title: 'Markets & commodities',
+      items: [
+        { label: 'SP500 (10y only)', value: 'SP500' },
+        { label: 'VIXCLS (VIX)', value: 'VIXCLS' },
+        { label: 'DTWEXBGS (dollar index)', value: 'DTWEXBGS' },
+        { label: 'DEXUSEU (USD per EUR)', value: 'DEXUSEU' },
+        { label: 'DEXJPUS (JPY per USD)', value: 'DEXJPUS' },
+        { label: 'DEXCHUS (CNY per USD)', value: 'DEXCHUS' },
+        { label: 'DCOILWTICO (WTI crude)', value: 'DCOILWTICO' },
+        { label: 'DCOILBRENTEU (Brent crude)', value: 'DCOILBRENTEU' },
+        { label: 'DHHNGSP (natural gas)', value: 'DHHNGSP' },
+        { label: 'PCOPPUSDM (copper)', value: 'PCOPPUSDM' },
+        { label: 'PWHEAMTUSDM (wheat)', value: 'PWHEAMTUSDM' },
+      ],
+    },
+    {
+      title: 'Against another source',
+      items: [
+        { label: 'Fed funds vs SPY (Yahoo)', value: 'FEDFUNDS, yahoo:SPY' },
+        { label: 'Real yield vs gold (Yahoo)', value: 'DFII10, yahoo:GC=F' },
+        { label: 'Money supply vs Bitcoin (Yahoo)', value: 'M2SL, yahoo:BTC-USD' },
+        { label: '30y yield vs TLT (Yahoo)', value: 'DGS30, yahoo:TLT' },
+        { label: 'US CPI vs Polish CPI (GUS)', value: 'CPIAUCSL, gus:CPI' },
+        { label: 'Polish 3-month rate vs inflation (GUS)', value: 'IR3TIB01PLM156N, gus:CPI_YOY' },
+        { label: 'ECB rate vs EURPLN (NBP)', value: 'ECBDFR, nbp:EURPLN' },
+        { label: 'Copper vs KGHM (Yahoo)', value: 'PCOPPUSDM, yahoo:KGH.WA' },
+      ],
+    },
   ],
 };
+
+/** How many chips show before "+N more". */
+const VISIBLE_EXAMPLES = 5;
 
 export default function TickerInput({
   onSubmit,
@@ -135,6 +508,7 @@ export default function TickerInput({
 }: TickerInputProps) {
   const [inputValue, setInputValue] = useState('');
   const [showDetails, setShowDetails] = useState(false);
+  const [showAllExamples, setShowAllExamples] = useState(false);
   // Pure CSS (hidden md:block), so it needs no knowledge of the screen size.
   const phoneHidden = compactOnPhone && !showDetails ? 'hidden md:block' : '';
 
@@ -157,7 +531,25 @@ export default function TickerInput({
     }
   };
 
-  const examples = EXAMPLES[source];
+  // The first few chips always show; the rest, in their groups, behind "+N more".
+  const examples = EXAMPLES[source].flatMap((group) => group.items);
+  const first = examples.slice(0, VISIBLE_EXAMPLES);
+  const groups = EXAMPLES[source]
+    .map((group, i) => (i === 0 ? { ...group, items: group.items.slice(VISIBLE_EXAMPLES) } : group))
+    .filter((group) => group.items.length > 0);
+  const more = examples.length - first.length;
+  const chip = (example: Example) => (
+    <button
+      key={example.value}
+      type="button"
+      onClick={() => setInputValue(example.value)}
+      // The label explains; the tooltip shows exactly what goes in the box.
+      title={example.label === example.value ? undefined : example.value}
+      className="text-sm px-3 py-1 bg-panel-2 hover:bg-panel-3 rounded-full text-content transition-colors"
+    >
+      {example.label}
+    </button>
+  );
 
   const placeholder =
     source === 'yahoo'
@@ -248,19 +640,29 @@ export default function TickerInput({
           )}
         </button>
       </form>
-      {!unavailable && (
-        <div className={`mt-3 flex flex-wrap gap-2 ${phoneHidden}`}>
-          <span className="text-sm text-muted">Quick examples:</span>
-          {examples.map((example) => (
-            <button
-              key={example.value}
-              type="button"
-              onClick={() => setInputValue(example.value)}
-              className="text-sm px-3 py-1 bg-panel-2 hover:bg-panel-3 rounded-full text-content transition-colors"
-            >
-              {example.label}
-            </button>
-          ))}
+      {!unavailable && examples.length > 0 && (
+        <div className={phoneHidden}>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted">Quick examples:</span>
+            {first.map(chip)}
+            {more > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAllExamples(!showAllExamples)}
+                aria-expanded={showAllExamples}
+                className="text-sm px-3 py-1 rounded-full border border-dashed border-line text-muted hover:text-content transition-colors"
+              >
+                {showAllExamples ? 'Show fewer' : `+${more} more`}
+              </button>
+            )}
+          </div>
+          {showAllExamples &&
+            groups.map((group) => (
+              <div key={group.title} className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-subtle">{group.title}:</span>
+                {group.items.map(chip)}
+              </div>
+            ))}
         </div>
       )}
       {SOURCE_NOTES[source] && (
