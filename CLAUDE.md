@@ -22,7 +22,8 @@ client component: it fetches each ticker from one API route and computes everyth
    (`lib/priceBasis.ts`) → date range → statistics and charts. View state lives in the URL (`lib/viewState.ts`).
 4. `lib/seriesScale.ts` classifies each series: `ratio` (prices), `percent` (rates), `difference` (crosses zero).
    That decides the statistics (`calculateStatistics` vs `calculateValueStatistics`), the chart views
-   (% Return vs Change in pp) and which sections show.
+   (% Return vs Change in pp) and which sections show. In comparisons, `tickersToIndex` picks the series
+   indexed to 100 and `tickersOnRightAxis` puts rates on a second Y axis when mixed with prices.
 5. `lib/statistics.ts` holds the maths. Annualize with `inferPeriodsPerYear`, never a fixed 252.
 6. Charts draw thinned series (`lib/downsample.ts`); statistics, tables and the Excel file use every point.
    Any date a marker, label or tick sits on must be passed as `keep`. The price, drawdown and SMA-distance

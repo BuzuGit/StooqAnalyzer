@@ -27,7 +27,7 @@ import {
   formatDaysAsPeriod,
 } from '@/lib/statistics';
 import { niceLogAxisScale } from '@/lib/axisScale';
-import { seriesScale } from '@/lib/seriesScale';
+import { seriesScale, tickersOnRightAxis, tickersToIndex } from '@/lib/seriesScale';
 import { DISPLAY_BUCKETS, displayDates, onDates } from '@/lib/downsample';
 import { useTheme } from '@/components/ThemeProvider';
 import { getChartTheme } from '@/lib/chartTheme';
@@ -259,6 +259,21 @@ export default function PriceChart({
   );
   const changeUnit = allPercentRates ? ' pp' : '';
 
+  // A comparison mixing prices with rates draws the rates on a second, right-hand
+  // axis (in %), and indexes the prices to 100 when there are two or more of them —
+  // the same rule the page used to build `data` (lib/seriesScale).
+  const scaleByTicker = useMemo(
+    () => Object.fromEntries(rawTickersData.map((td) => [td.ticker, seriesScale(td)])),
+    [rawTickersData]
+  );
+  const rightTickers = useMemo(
+    () => (percentMode || changeMode ? new Set<string>() : tickersOnRightAxis(scaleByTicker, tickers)),
+    [percentMode, changeMode, scaleByTicker, tickers]
+  );
+  const indexedTickers = useMemo(() => tickersToIndex(scaleByTicker, tickers), [scaleByTicker, tickers]);
+  const dualAxis = rightTickers.size > 0;
+  const leftTickers = useMemo(() => tickers.filter((t) => !rightTickers.has(t)), [tickers, rightTickers]);
+
   // Calculate SMA from full history, then merge into filtered chart data
   const chartDataWithSMA = useMemo(() => {
     if (!isSingleTicker || (!show50SMA && !show200SMA)) {
@@ -400,7 +415,8 @@ export default function PriceChart({
   const logAxis = useMemo(() => {
     if (!logScale || inPercent || inChange) return null;
     const rows = drawdownData ?? displayData;
-    const keys = [...tickers, 'sma50', 'sma200', 'hwm'];
+    // The left axis only: rates on a right-hand axis stay linear.
+    const keys = [...leftTickers, 'sma50', 'sma200', 'hwm'];
     const values: number[] = [];
     for (const row of rows) {
       for (const key of keys) {
@@ -409,7 +425,7 @@ export default function PriceChart({
       }
     }
     return niceLogAxisScale(values);
-  }, [logScale, inPercent, inChange, drawdownData, displayData, tickers]);
+  }, [logScale, inPercent, inChange, drawdownData, displayData, leftTickers]);
 
   // Full names above the title: "iShares Edge MSCI World … (IWMO.L)". A lone asset
   // the source gave no name for shows nothing, since the title already says its
@@ -665,8 +681,14 @@ export default function PriceChart({
     return value.toFixed(2);
   };
 
-  // Format tooltip
-  const formatTooltip = (value: number | [number, number], name: string) => {
+  // Format tooltip. Series are told apart by their dataKey (the ticker): the display
+  // name can carry an axis note, e.g. "DGS10 (right, %)".
+  const formatTooltip = (
+    value: number | [number, number],
+    displayName: string,
+    item?: { dataKey?: unknown }
+  ) => {
+    const name = typeof item?.dataKey === 'string' ? item.dataKey : displayName;
     // The underwater band carries a [price, peak] pair rather than a single value —
     // report the gap between them, which is what the shading actually depicts.
     if (Array.isArray(value)) {
@@ -686,6 +708,13 @@ export default function PriceChart({
         : v.toFixed(4);
     if (name === 'sma50') return [asValue(value), '50 SMA'];
     if (name === 'sma200') return [asValue(value), '200 SMA'];
+    // Two axes: a rate reads as a percentage, an indexed price as its index level
+    // (no % sign, which beside a yield would read as one too).
+    if (dualAxis) {
+      if (rightTickers.has(name)) return [`${value.toFixed(2)}%`, displayName];
+      if (indexedTickers.has(name)) return [value.toFixed(2), `${name} (start = 100)`];
+      return [asValue(value), displayName];
+    }
     if (inPercent || inChange || isSingleTicker || !normalized) {
       return [asValue(value), name];
     }
@@ -739,6 +768,8 @@ export default function PriceChart({
                 ? `Comparison (change from start${allPercentRates ? ', pp' : ''})`
                 : normalized
                 ? 'Normalized Comparison (Base = 100)'
+                : dualAxis
+                ? 'Comparison (two axes)'
                 : 'Comparison (values as published)'}
               {isSingleTicker && periodCagr && (
                 <span className="ml-2 text-sm font-semibold text-content">
@@ -806,6 +837,10 @@ export default function PriceChart({
               ? `Each series shows how far it has moved since the common start date${allPercentRates ? ', in percentage points' : ''}`
               : normalized
               ? 'All series normalized to 100 at common start date'
+              : dualAxis
+              ? `Left axis: ${leftTickers.join(', ')}${
+                  indexedTickers.size > 0 ? ', indexed to 100 at the common start' : ', as published'
+                } · Right axis: ${[...rightTickers].join(', ')} in %`
               : 'Not normalized: a rate, or a series that reaches zero, can’t be indexed to 100, so every series is shown as published.'}
           </p>
         )}
@@ -834,7 +869,8 @@ export default function PriceChart({
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
             data={plotData}
-            margin={{ top: 30, right: 55, left: 0, bottom: 0 }}
+            // The right margin holds the end-of-line bubbles; a right-hand axis needs it instead.
+            margin={{ top: 30, right: dualAxis ? 8 : 55, left: 0, bottom: 0 }}
             syncId="stockChart"
             // Synced by date, not by position: the SMA-distance series starts later
             // (after its warm-up), so positions never lined up with the price chart.
@@ -882,6 +918,18 @@ export default function PriceChart({
               domain={logAxis ? logAxis.domain : ['auto', 'auto']}
               ticks={logAxis && logAxis.ticks.length > 0 ? logAxis.ticks : undefined}
             />
+            {/* The rates' own axis, in %, when they share the chart with prices. Every
+                other element keeps the default (left) axis. */}
+            {dualAxis && (
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                width={48}
+                tick={{ fontSize: 12, fill: '#6b7280' }}
+                tickFormatter={(value: number) => `${Number(value.toFixed(2))}%`}
+                domain={['auto', 'auto']}
+              />
+            )}
             <Tooltip
               contentStyle={{
                 backgroundColor: 'white',
@@ -915,10 +963,15 @@ export default function PriceChart({
                 key={ticker}
                 type="monotone"
                 dataKey={ticker}
+                // A rate in a mixed comparison is measured on the right-hand axis.
+                {...(rightTickers.has(ticker) ? { yAxisId: 'right' } : {})}
+                // Legend entries say which axis each line belongs to.
+                name={rightTickers.has(ticker) ? `${ticker} (right, %)` : dualAxis ? `${ticker} (left)` : ticker}
                 stroke={colorFor(index)}
                 // The gradient would muddy the pink shading, so the price is a bare
-                // line in the drawdown view.
-                fill={drawdownView ? 'none' : `url(#gradient-${ticker})`}
+                // line in the drawdown view — and a rate on the right-hand axis is a bare
+                // line too, so two shaded areas on different scales don't overlap.
+                fill={drawdownView || rightTickers.has(ticker) ? 'none' : `url(#gradient-${ticker})`}
                 strokeWidth={2}
                 dot={false}
                 activeDot={{ r: 4 }}

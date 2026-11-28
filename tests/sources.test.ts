@@ -8,7 +8,7 @@ import { parseFredSeriesPage, toFredSeriesId } from '../lib/fred';
 import { gusFileLink, toGusSeries, gusName } from '../lib/gus';
 import { fetchTwelveData, toTwelveDataSymbol, TWELVE_DATA_MAX_BARS } from '../lib/twelvedata';
 import { compactPoints } from '../lib/seriesPayload';
-import { seriesScale } from '../lib/seriesScale';
+import { seriesScale, tickersOnRightAxis, tickersToIndex } from '../lib/seriesScale';
 import { point } from './helpers';
 
 const at = (iso: string) => Date.parse(iso) / 1000;
@@ -184,6 +184,28 @@ describe('compactPoints', () => {
     assert.equal(p.adjClose, 0.027855);
     assert.equal(p.volume, 11490000);
     assert.equal('adjClose' in compactPoints([point('2024-01-02', 1)])[0], false);
+  });
+});
+
+describe('comparison axes', () => {
+  const scales = { AAPL: 'ratio', MSFT: 'ratio', NASDAQCOM: 'ratio', DGS10: 'percent', T10YIE: 'percent', NETEXP: 'difference' } as const;
+  const sorted = (s: Set<string>) => [...s].sort();
+
+  it('indexes every price when all are prices, and nothing on a single chart', () => {
+    assert.deepEqual(sorted(tickersToIndex(scales, ['AAPL', 'MSFT'])), ['AAPL', 'MSFT']);
+    assert.deepEqual(sorted(tickersToIndex(scales, ['AAPL'])), []);
+  });
+
+  it('in a mix with rates, indexes two or more prices but leaves a lone price as published', () => {
+    assert.deepEqual(sorted(tickersToIndex(scales, ['AAPL', 'MSFT', 'DGS10'])), ['AAPL', 'MSFT']);
+    assert.deepEqual(sorted(tickersToIndex(scales, ['NASDAQCOM', 'DGS10'])), []);
+  });
+
+  it('puts rates on a right-hand axis only when they share the chart with something else', () => {
+    assert.deepEqual(sorted(tickersOnRightAxis(scales, ['NASDAQCOM', 'DGS10'])), ['DGS10']);
+    assert.deepEqual(sorted(tickersOnRightAxis(scales, ['NETEXP', 'DGS10', 'T10YIE'])), ['DGS10', 'T10YIE']);
+    assert.deepEqual(sorted(tickersOnRightAxis(scales, ['DGS10', 'T10YIE'])), [], 'all rates: one axis');
+    assert.deepEqual(sorted(tickersOnRightAxis(scales, ['AAPL', 'MSFT'])), [], 'all prices: one axis');
   });
 });
 

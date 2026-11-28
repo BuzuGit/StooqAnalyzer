@@ -144,6 +144,12 @@ describe('normalizeDataForChart', () => {
     assert.equal(rows[1].A, 55);
     assert.equal(rows[1].B, 5);
   });
+
+  it('indexes only the series it is told to (prices beside a rate)', () => {
+    const rows = normalizeDataForChart(tickers, new Set(['A']));
+    close(rows[1].A as number, 110);
+    assert.equal(rows[1].B, 5);
+  });
 });
 
 describe('calculateTrendFollowingAnalysis', () => {

@@ -31,7 +31,7 @@ import {
   ytdStartDate,
   YearlyData,
 } from '@/lib/statistics';
-import { SeriesScale, seriesScale } from '@/lib/seriesScale';
+import { SeriesScale, seriesScale, tickersToIndex } from '@/lib/seriesScale';
 import {
   BASE_CURRENCY,
   ConversionStatus,
@@ -430,12 +430,14 @@ export default function Home() {
       });
   }, [filteredTickersData, scales]);
 
-  // Calculate chart data from filtered data. A comparison is indexed to 100 — but a
-  // rate can't be, so any rate in the set shows every series as published.
+  // Calculate chart data from filtered data. A comparison indexes its prices to 100;
+  // a rate can't be indexed and is shown as published, on its own right-hand axis
+  // (lib/seriesScale tickersToIndex / tickersOnRightAxis, shared with PriceChart).
   const chartData = useMemo<ChartDataPoint[]>(() => {
     if (filteredTickersData.length === 0) return [];
-    return normalizeDataForChart(filteredTickersData, allRatio);
-  }, [filteredTickersData, allRatio]);
+    const indexed = tickersToIndex(scales, filteredTickersData.map((td) => td.ticker));
+    return normalizeDataForChart(filteredTickersData, indexed);
+  }, [filteredTickersData, scales]);
 
   // Percent mode divides by each series' first value in view, so it needs prices
   // that start positive. A rate (DGS10), or a series at or below zero (DFII10,
