@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import { StooqDataPoint } from '@/lib/types';
 import { calculateRollingReturns } from '@/lib/statistics';
+import { displayDates, onDates } from '@/lib/downsample';
 
 interface RollingReturnsChartProps {
   data: StooqDataPoint[];
@@ -80,6 +81,13 @@ export default function RollingReturnsChart({ data, ticker }: RollingReturnsChar
     return { max, min, avg };
   }, [rollingData]);
 
+  // What's drawn: every high and low of the line, thinned to screen resolution
+  // (lib/downsample). The max/min/average above use every day.
+  const plotData = useMemo(
+    () => onDates(rollingData, displayDates(rollingData, ['rollingCagr'])),
+    [rollingData]
+  );
+
   if (rollingData.length === 0 || !stats) {
     return null;
   }
@@ -98,7 +106,7 @@ export default function RollingReturnsChart({ data, ticker }: RollingReturnsChar
     const endYear = new Date(lastDate).getFullYear();
     const ticks: string[] = [];
     for (let year = startYear; year <= endYear; year++) {
-      const yearDate = rollingData.find(d => new Date(d.date).getFullYear() === year)?.date;
+      const yearDate = plotData.find(d => new Date(d.date).getFullYear() === year)?.date;
       if (yearDate && !ticks.includes(yearDate)) {
         ticks.push(yearDate);
       }
@@ -145,7 +153,7 @@ export default function RollingReturnsChart({ data, ticker }: RollingReturnsChar
       <div className="h-72">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart
-            data={rollingData}
+            data={plotData}
             margin={{ top: 10, right: 30, left: -15, bottom: 0 }}
           >
             <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />

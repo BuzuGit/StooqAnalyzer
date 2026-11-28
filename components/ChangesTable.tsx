@@ -2,6 +2,7 @@
 
 import { ChangeCell, ChangesYear } from '@/lib/statistics';
 import { MONTH_NAMES as MONTHS } from '@/lib/format';
+import TipCell from './TipCell';
 
 interface ChangesTableProps {
   data: ChangesYear[];
@@ -36,24 +37,27 @@ function Cell({
   if (cell === null) return <td className={className}></td>;
   const value = (v: number) => (isPercent ? `${v.toFixed(2)}%` : v.toFixed(2));
   return (
-    <td className={`${className} relative group cursor-help`}>
-      {formatChange(cell.change)}
-      <div className="absolute z-50 hidden group-hover:block top-full left-1/2 transform -translate-x-1/2 mt-1 px-3 py-2 text-xs bg-gray-900 text-white rounded-lg shadow-lg whitespace-pre min-w-max text-left font-normal">
-        <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 border-4 border-transparent border-b-gray-900"></div>
-        <div className="font-mono">
-          {value(cell.from)} → {value(cell.to)}
-        </div>
-        <div className="text-gray-300 mt-1">
-          {formatChange(cell.change)}
-          {isPercent ? ' pp' : ''}
-        </div>
-        {cell.fromDate && cell.toDate && (
-          <div className="text-subtle mt-1 text-[10px]">
-            {cell.fromDate} → {cell.toDate}
+    <TipCell
+      className={className}
+      tip={() => (
+        <>
+          <div className="font-mono">
+            {value(cell.from)} → {value(cell.to)}
           </div>
-        )}
-      </div>
-    </td>
+          <div className="text-gray-300 mt-1">
+            {formatChange(cell.change)}
+            {isPercent ? ' pp' : ''}
+          </div>
+          {cell.fromDate && cell.toDate && (
+            <div className="text-subtle mt-1 text-[10px]">
+              {cell.fromDate} → {cell.toDate}
+            </div>
+          )}
+        </>
+      )}
+    >
+      {formatChange(cell.change)}
+    </TipCell>
   );
 }
 
@@ -120,7 +124,7 @@ export default function ChangesTable({ data, ticker, scale }: ChangesTableProps)
           <span>Fell</span>
         </div>
         <span className="text-subtle">
-          Month-end to month-end — hover a cell for both values and dates. The Year column runs
+          Month-end to month-end — point at or tap a cell for both values and dates. The Year column runs
           from the prior December (or the first value of the series) to the year&apos;s last month.
         </span>
       </div>

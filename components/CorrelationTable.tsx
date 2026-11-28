@@ -9,6 +9,7 @@ import {
   CorrelationFrequency,
 } from '@/lib/statistics';
 import type { SeriesScale } from '@/lib/seriesScale';
+import TipCell from './TipCell';
 
 interface CorrelationTableProps {
   tickersData: TickerData[];
@@ -40,29 +41,30 @@ function CorrelationValueCell({
   const unit = frequency === 'daily' ? 'trading days' : 'months';
 
   return (
-    <td
-      className={`px-2 py-1.5 text-center font-medium border-r border-line relative group cursor-help ${getCorrelationColor(
+    <TipCell
+      className={`px-2 py-1.5 text-center font-medium border-r border-line ${getCorrelationColor(
         cell.value
       )}`}
+      tip={() => (
+        <>
+          {cell.value === null ? (
+            <div>Not enough overlapping history</div>
+          ) : (
+            <div className="font-mono">correlation = {cell.value.toFixed(4)}</div>
+          )}
+          <div className="text-gray-300 mt-1">
+            {cell.observations} paired {unit}
+          </div>
+          {cell.startDate && cell.endDate && (
+            <div className="text-subtle mt-1 text-[10px]">
+              {cell.startDate} → {cell.endDate}
+            </div>
+          )}
+        </>
+      )}
     >
       {cell.value === null ? '–' : cell.value.toFixed(2)}
-      <div className="absolute z-50 hidden group-hover:block top-full left-1/2 transform -translate-x-1/2 mt-1 px-3 py-2 text-xs bg-gray-900 text-white rounded-lg shadow-lg whitespace-pre min-w-max text-left font-normal">
-        <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 border-4 border-transparent border-b-gray-900"></div>
-        {cell.value === null ? (
-          <div>Not enough overlapping history</div>
-        ) : (
-          <div className="font-mono">correlation = {cell.value.toFixed(4)}</div>
-        )}
-        <div className="text-gray-300 mt-1">
-          {cell.observations} paired {unit}
-        </div>
-        {cell.startDate && cell.endDate && (
-          <div className="text-subtle mt-1 text-[10px]">
-            {cell.startDate} → {cell.endDate}
-          </div>
-        )}
-      </div>
-    </td>
+    </TipCell>
   );
 }
 
@@ -167,7 +169,7 @@ export default function CorrelationTable({ tickersData, scales = ALL_PRICES }: C
           <span>Move opposite (−1)</span>
         </div>
         <div className="flex items-center gap-1 ml-2">
-          <span className="text-subtle">Hover over cells for the sample size and window</span>
+          <span className="text-subtle">Point at or tap a cell for the sample size and window</span>
         </div>
       </div>
 

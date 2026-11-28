@@ -1658,6 +1658,11 @@ function calculateTrendFollowingEquity(
   }
 
   let lastSignal = currentSignal;
+  // Index of the latest month-end at or before the current day. Both lists are in date
+  // order, so it only ever moves forward — previously every day rescanned every month,
+  // which on 56 years of S&P 500 cost ~350 ms per recalculation.
+  let smaIndex = -1;
+  let sma10ForDate: number | null = null;
 
   for (let i = 0; i < relevantDaily.length; i++) {
     const day = relevantDaily[i];
@@ -1700,12 +1705,11 @@ function calculateTrendFollowingEquity(
       }
     }
 
-    // Get SMA for this date (from the most recent month-end)
-    let sma10ForDate: number | null = null;
-    for (const mp of monthlySignals) {
-      if (mp.date <= day.date && mp.sma10 !== null) {
-        sma10ForDate = mp.sma10;
-      }
+    // SMA for this date: from the most recent month-end that has one
+    while (smaIndex + 1 < monthlySignals.length && monthlySignals[smaIndex + 1].date <= day.date) {
+      smaIndex++;
+      const sma = monthlySignals[smaIndex].sma10;
+      if (sma !== null) sma10ForDate = sma;
     }
 
     // Normalize SMA to same scale as price chart (growth of $1)

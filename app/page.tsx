@@ -15,6 +15,8 @@ import AnnualReturnsChart from '@/components/AnnualReturnsChart';
 import ReturnsTable from '@/components/ReturnsTable';
 import MonthEndPriceTable from '@/components/MonthEndPriceTable';
 import ChangesTable from '@/components/ChangesTable';
+import MobileSection from '@/components/MobileSection';
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import CorrelationTable from '@/components/CorrelationTable';
 import { TickerData, ChartDataPoint, Statistics, ApiResponse } from '@/lib/types';
 import { ViewState, viewToQuery, viewFromQuery, saveLastView, loadLastView } from '@/lib/viewState';
@@ -162,6 +164,12 @@ export default function Home() {
 
   // Tickers of a view restored from a link or the last visit, echoed into the input box.
   const [restoredTickers, setRestoredTickers] = useState<string | undefined>(undefined);
+
+  // On a phone the chart sits below the input, the date range and the chart controls,
+  // so a finished load brings it into view rather than leaving it a screen down.
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const chartRef = useRef<HTMLDivElement>(null);
+  const [scrollToChart, setScrollToChart] = useState(false);
 
   // Stooq CAPTCHA flow state
   const [stooqSession, setStooqSession] = useState<string | null>(null);
@@ -411,6 +419,7 @@ export default function Home() {
         );
         setNotices(results.flatMap((r) => r.notices ?? []));
         setRawTickersData(data);
+        setScrollToChart(true);
         setDataSource(selectedSource);
         const focus = restore?.focus?.toUpperCase();
         const focusIdx = focus ? data.findIndex((t) => t.ticker === focus) : -1;
@@ -600,6 +609,18 @@ export default function Home() {
     fxProvider,
   ]);
 
+  // After a load, on a phone, scroll the chart up to the top of the screen — unless
+  // it's already in the upper half (the reader may be partway down the page).
+  useEffect(() => {
+    if (!scrollToChart || isLoading || !hasData) return;
+    setScrollToChart(false);
+    const chart = chartRef.current;
+    if (!isPhone || !chart) return;
+    if (chart.getBoundingClientRect().top > window.innerHeight / 2) {
+      chart.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [scrollToChart, isLoading, hasData, isPhone]);
+
   // Keep the address and the remembered view in step with the screen. Only once data
   // is in — while a restored view is still loading, its address must stay intact.
   useEffect(() => {
@@ -625,10 +646,15 @@ export default function Home() {
 
       {/* Header */}
       <header className="bg-panel shadow-sm border-b border-line">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 py-3 md:py-4 flex items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-content">Asset Analyzer</h1>
-            <p className="text-xs text-muted mt-1">
+            {/* A phone gets the one line that matters; the rest of the page is already long. */}
+            <p className="text-xs text-muted mt-1 md:hidden">
+              Compare assets: tickers separated by commas, e.g.{' '}
+              <span className="font-mono text-content">AAPL, MSFT</span>.
+            </p>
+            <p className="text-xs text-muted mt-1 hidden md:block">
               Compare assets by entering several tickers separated by commas — e.g.{' '}
               <span className="font-mono text-content">AAPL, MSFT</span>. They&apos;re normalized to a common
               start (=100) on one chart; pick a &ldquo;Focus asset&rdquo; for the detailed stats below.
@@ -647,6 +673,8 @@ export default function Home() {
           source={source}
           onSourceChange={setSource}
           restoredValue={restoredTickers}
+          // Once there's a chart, a phone folds the source notes and example chips away.
+          compactOnPhone={hasData}
         />
 
         {/* Date Range Filter - Only show when data is loaded */}
@@ -689,7 +717,7 @@ export default function Home() {
                     </button>
                   ))}
                 </div>
-                <span className="text-xs text-muted">
+                <span className="hidden md:inline text-xs text-muted">
                   Adjusted close reflects dividends &amp; splits — recommended for returns and
                   drawdowns.
                 </span>
@@ -778,7 +806,8 @@ export default function Home() {
                   </button>
                 ))}
               </div>
-              <span className="text-xs text-muted">
+              {/* The how-to notes are hidden on a phone, where they pushed the chart a screen down. */}
+              <span className="hidden md:inline text-xs text-muted">
                 {allRates
                   ? `Change plots how far each series has moved since the first date in view${
                       allPercentRates ? ', in percentage points (4% → 5% is +1 pp)' : ''
@@ -838,7 +867,7 @@ export default function Home() {
                     </div>
                   </>
                 )}
-                <span className="text-xs text-muted">
+                <span className="hidden md:inline text-xs text-muted">
                   {displayCurrency === 'PLN'
                     ? fxProvider === 'nbp'
                       ? 'Each price × that day’s NBP mid rate (table A), so returns include the currency’s move.'
@@ -897,8 +926,9 @@ export default function Home() {
           </div>
         )}
 
-        {/* Chart and Stats Layout */}
-        <div className="flex flex-col lg:flex-row gap-4">
+        {/* Chart and Stats Layout. scroll-mt keeps a little air above it when a phone
+            scrolls it into view. */}
+        <div ref={chartRef} className="flex flex-col lg:flex-row gap-4 scroll-mt-2">
           {/* Chart Section — the chart is the point of the page, so it absorbs all
               the slack. A fraction here would hand a wide monitor's extra pixels to
               the stats column instead; a fixed stats width gives them to the chart. */}
@@ -922,8 +952,13 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Correlation between assets - Only for multi-ticker */}
-        {tickers.length > 1 && <CorrelationTable tickersData={filteredTickersData} scales={scales} />}
+        {/* Correlation between assets - Only for multi-ticker. Everything from here
+            down folds on a phone (MobileSection), opened with a tap. */}
+        {tickers.length > 1 && (
+          <MobileSection title="Correlation">
+            <CorrelationTable tickersData={filteredTickersData} scales={scales} />
+          </MobileSection>
+        )}
 
         {/* Focus asset selector - Only for multi-ticker */}
         {tickers.length > 1 && (
@@ -943,44 +978,56 @@ export default function Home() {
 
         {/* Trend Following Section */}
         {tickers.length >= 1 && focusedIsPrice && focusedData.length >= 252 && (
-          <TrendFollowingSection
-            data={focusedData}
-            rawData={rawFocusedData}
-            ticker={focusedTicker}
-          />
+          <MobileSection title={`${focusedTicker} · Trend following vs buy & hold`}>
+            <TrendFollowingSection
+              data={focusedData}
+              rawData={rawFocusedData}
+              ticker={focusedTicker}
+            />
+          </MobileSection>
         )}
 
         {/* Annual Returns Bar Chart */}
         {tickers.length >= 1 && focusedIsPrice && returnsTableData.length > 0 && (
-          <AnnualReturnsChart data={returnsTableData} ticker={focusedTicker} />
+          <MobileSection title={`${focusedTicker} · Annual returns`}>
+            <AnnualReturnsChart data={returnsTableData} ticker={focusedTicker} />
+          </MobileSection>
         )}
 
         {/* Rolling Returns Chart */}
         {tickers.length >= 1 && focusedIsPrice && focusedData.length >= 252 && (
-          <RollingReturnsChart data={focusedData} ticker={focusedTicker} />
+          <MobileSection title={`${focusedTicker} · Rolling returns`}>
+            <RollingReturnsChart data={focusedData} ticker={focusedTicker} />
+          </MobileSection>
         )}
 
         {/* Monthly Returns Table */}
         {tickers.length >= 1 && focusedIsPrice && returnsTableData.length > 0 && (
-          <ReturnsTable data={returnsTableData} ticker={focusedTicker} />
+          <MobileSection title={`${focusedTicker} · Monthly returns`}>
+            <ReturnsTable data={returnsTableData} ticker={focusedTicker} />
+          </MobileSection>
         )}
 
         {/* A rate's counterpart: monthly and yearly changes in percentage points */}
         {tickers.length >= 1 && !focusedIsPrice && returnsTableData.length > 0 && (
-          <ChangesTable
-            data={changesTableData}
-            ticker={focusedTicker}
-            scale={scales[focusedTicker] === 'percent' ? 'percent' : 'difference'}
-          />
+          <MobileSection title={`${focusedTicker} · Monthly changes`}>
+            <ChangesTable
+              data={changesTableData}
+              ticker={focusedTicker}
+              scale={scales[focusedTicker] === 'percent' ? 'percent' : 'difference'}
+            />
+          </MobileSection>
         )}
 
         {/* Month-End Price Table */}
         {tickers.length >= 1 && returnsTableData.length > 0 && (
-          <MonthEndPriceTable
-            data={returnsTableData}
-            ticker={focusedTicker}
-            scale={scales[focusedTicker] ?? 'ratio'}
-          />
+          <MobileSection title={`${focusedTicker} · Month-end ${focusedIsPrice ? 'prices' : 'values'}`}>
+            <MonthEndPriceTable
+              data={returnsTableData}
+              ticker={focusedTicker}
+              scale={scales[focusedTicker] ?? 'ratio'}
+            />
+          </MobileSection>
         )}
 
         {/* Footer Info */}

@@ -77,6 +77,17 @@ body {
   color: var(--content) !important;
 }
 
+/* Touch screens: iPhone Safari zooms the whole page into any form field whose text is
+   under 16px the moment it's tapped (the date pickers and drop-downs were 14px), and
+   leaves it zoomed. 16px avoids that; the !important beats Tailwind's text-sm/text-xs. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 /* Custom scrollbar for stats panel */
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;

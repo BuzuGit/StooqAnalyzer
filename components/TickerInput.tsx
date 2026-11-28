@@ -47,6 +47,11 @@ interface TickerInputProps {
   onSourceChange: (source: DataSource) => void;
   /** Tickers of a view restored from a link or the last visit, shown in the box. */
   restoredValue?: string;
+  /**
+   * Fold the source notes and example chips away on a phone (behind a tap), so a
+   * loaded chart isn't pushed a screen further down. Wider screens are unaffected.
+   */
+  compactOnPhone?: boolean;
 }
 
 const EXAMPLES: Record<DataSource, { label: string; value: string }[]> = {
@@ -131,8 +136,12 @@ export default function TickerInput({
   source,
   onSourceChange,
   restoredValue,
+  compactOnPhone = false,
 }: TickerInputProps) {
   const [inputValue, setInputValue] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
+  // Pure CSS (hidden md:block), so it needs no knowledge of the screen size.
+  const phoneHidden = compactOnPhone && !showDetails ? 'hidden md:block' : '';
 
   useEffect(() => {
     if (restoredValue !== undefined) setInputValue(restoredValue);
@@ -172,10 +181,11 @@ export default function TickerInput({
 
   return (
     <div className="bg-panel rounded-lg shadow-md p-4 mb-4">
-      {/* Source switch */}
-      <div className="mb-3 flex items-center gap-3">
+      {/* Source switch. Seven buttons are ~450px — wider than a phone — so they wrap
+          rather than push the whole page sideways. */}
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="text-sm font-medium text-content">Data source:</span>
-        <div className="inline-flex rounded-lg border border-line p-0.5 bg-panel-2">
+        <div className="inline-flex flex-wrap rounded-lg border border-line p-0.5 bg-panel-2">
           {(['yahoo', 'stooq', 'twelvedata', 'google', 'nbp', 'gus', 'fred'] as DataSource[]).map((s) => (
             <button
               key={s}
@@ -199,7 +209,7 @@ export default function TickerInput({
       {unavailable ? (
         <p className="mb-3 text-xs font-medium text-amber-700 dark:text-amber-300">{unavailable}</p>
       ) : (
-        <p className="mb-3 text-xs text-muted">{SOURCE_INFO[source]}</p>
+        <p className={`mb-3 text-xs text-muted ${phoneHidden}`}>{SOURCE_INFO[source]}</p>
       )}
 
       <form onSubmit={handleSubmit} className="flex gap-3">
@@ -244,7 +254,7 @@ export default function TickerInput({
         </button>
       </form>
       {!unavailable && (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className={`mt-3 flex flex-wrap gap-2 ${phoneHidden}`}>
           <span className="text-sm text-muted">Quick examples:</span>
           {examples.map((example) => (
             <button
@@ -259,7 +269,18 @@ export default function TickerInput({
         </div>
       )}
       {SOURCE_NOTES[source] && (
-        <p className="mt-2 text-xs text-subtle">{SOURCE_NOTES[source]}</p>
+        <p className={`mt-2 text-xs text-subtle ${phoneHidden}`}>{SOURCE_NOTES[source]}</p>
+      )}
+      {/* The way back to what was folded away — phones only. */}
+      {compactOnPhone && !unavailable && (
+        <button
+          type="button"
+          onClick={() => setShowDetails(!showDetails)}
+          aria-expanded={showDetails}
+          className="md:hidden mt-2 min-h-[40px] text-sm text-muted underline underline-offset-2"
+        >
+          {showDetails ? 'Hide source info & examples' : 'Source info & examples'}
+        </button>
       )}
     </div>
   );
