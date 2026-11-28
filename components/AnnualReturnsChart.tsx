@@ -153,8 +153,18 @@ function PeriodicBarLabel(props: Record<string, unknown>) {
   );
 }
 
+/**
+ * A value label is about 30px wide ("107.4%"), so it only goes on bars that have room
+ * for one. On a phone, 46 years of bars are ~7px apart and their labels piled into an
+ * unreadable mass; the values stay in the tooltip. Until the chart has measured itself
+ * (width 0) no labels are drawn, rather than flashing the pile-up.
+ */
+const MIN_PX_PER_LABEL = 18;
+
 export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('annual');
+  const [chartWidth, setChartWidth] = useState(0);
+  const roomForLabels = (bars: number) => bars > 0 && chartWidth / bars >= MIN_PX_PER_LABEL;
 
   const { theme } = useTheme();
   const isDark = theme === 'dark';
@@ -207,9 +217,10 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
 
     const yMin = Math.min(minReturn, -maxDD) - 12;
     const yMax = maxReturn + 5;
+    const showLabels = roomForLabels(annualChartData.length);
 
     return (
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" onResize={(width) => setChartWidth(width)}>
         <ComposedChart
           data={annualChartData}
           margin={{ top: 20, right: 20, left: 0, bottom: 30 }}
@@ -267,10 +278,12 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
                 }
               />
             ))}
-            <LabelList
-              dataKey="annualReturn"
-              content={(props) => <BarLabel {...props} color={barLabelColor} />}
-            />
+            {showLabels && (
+              <LabelList
+                dataKey="annualReturn"
+                content={(props) => <BarLabel {...props} color={barLabelColor} />}
+              />
+            )}
           </Bar>
 
           {/* Max drawdown dots */}
@@ -290,7 +303,8 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
               return (
                 <g>
                   <circle cx={cx} cy={cy} r={3} fill="#dc2626" />
-                  <text
+                  {/* The dot always; its figure only where there's room (see MIN_PX_PER_LABEL). */}
+                  {showLabels && <text
                     x={cx}
                     y={cy + 12}
                     fill="#dc2626"
@@ -299,7 +313,7 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
                     fontWeight="500"
                   >
                     -{ddValue.toFixed(1)}%
-                  </text>
+                  </text>}
                 </g>
               );
             }}
@@ -324,9 +338,10 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
     const yMin = minReturn - 5;
     const yMax = maxReturn + 5;
     const barCount = periodicData.length;
+    const showLabels = roomForLabels(barCount);
 
     return (
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" onResize={(width) => setChartWidth(width)}>
         <ComposedChart
           data={periodicData}
           margin={{ top: 20, right: 20, left: 0, bottom: 5 }}
@@ -373,10 +388,12 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
                 fill={entry.returnValue !== null && entry.returnValue >= 0 ? barColor : '#dc2626'}
               />
             ))}
-            <LabelList
-              dataKey="returnValue"
-              content={(props) => <PeriodicBarLabel {...props} barCount={barCount} color={barLabelColor} />}
-            />
+            {showLabels && (
+              <LabelList
+                dataKey="returnValue"
+                content={(props) => <PeriodicBarLabel {...props} barCount={barCount} color={barLabelColor} />}
+              />
+            )}
           </Bar>
         </ComposedChart>
       </ResponsiveContainer>
@@ -385,8 +402,9 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
 
   return (
     <div className="bg-panel rounded-lg shadow-md p-4 mt-4">
-      {/* Title row with toggle */}
-      <div className="flex items-center gap-3 mb-2">
+      {/* Title row with toggle. Wraps, so on a phone the toggle drops below the title
+          instead of squeezing it to one word per line. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-2">
         <h2 className="text-lg font-semibold text-content">
           {titleMap[viewMode]}
         </h2>
@@ -409,7 +427,7 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
 
       {/* Legend — full for annual, simple for monthly/quarterly */}
       {viewMode === 'annual' ? (
-        <div className="flex gap-4 text-xs text-muted mb-2">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted mb-2">
           <div className="flex items-center gap-1">
             <div className="w-3 h-3 bg-gray-800 dark:bg-gray-200 rounded-sm"></div>
             <span>Annual Return (%)</span>
@@ -424,7 +442,7 @@ export default function AnnualReturnsChart({ data, ticker }: AnnualReturnsChartP
           </div>
         </div>
       ) : (
-        <div className="flex gap-4 text-xs text-muted mb-2">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted mb-2">
           <div className="flex items-center gap-1">
             <div className="w-3 h-3 bg-gray-800 dark:bg-gray-200 rounded-sm"></div>
             <span>Positive Return</span>

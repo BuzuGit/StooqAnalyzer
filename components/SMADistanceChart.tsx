@@ -25,30 +25,39 @@ interface SMADistanceChartProps {
   onTogglePeriod: () => void;
 }
 
-// Label for extreme points (positioned to the left of the dot)
+// Label for extreme points — left of the dot, or right of it when the dot sits near
+// the chart's left edge, where a left-hand label ran into the axis numbers.
 function ExtremeLabel({
   viewBox,
   value,
   color,
+  side = 'left',
 }: {
   viewBox?: { x: number; y: number };
   value: string;
   color: string;
+  side?: 'left' | 'right';
 }) {
   if (!viewBox) return null;
   const { x, y } = viewBox;
   return (
     <text
-      x={x - 10}
+      x={side === 'left' ? x - 10 : x + 10}
       y={y + 4}
       fill={color}
       fontSize={10}
       fontWeight="500"
-      textAnchor="end"
+      textAnchor={side === 'left' ? 'end' : 'start'}
     >
       {value}
     </text>
   );
+}
+
+/** Which side of its dot a marker's label goes: right when the dot is in the first fifth. */
+function labelSide(data: { date: string }[], date: string): 'left' | 'right' {
+  const index = data.findIndex((point) => point.date === date);
+  return index >= 0 && index < data.length * 0.2 ? 'right' : 'left';
 }
 
 // Current distance bubble at right edge
@@ -254,7 +263,11 @@ export default function SMADistanceChart({
               >
                 <Label
                   content={
-                    <ExtremeLabel value={formatDistance(maxAbove)} color="#16a34a" />
+                    <ExtremeLabel
+                      value={formatDistance(maxAbove)}
+                      color="#16a34a"
+                      side={labelSide(data, maxAboveDate)}
+                    />
                   }
                 />
               </ReferenceDot>
@@ -272,7 +285,11 @@ export default function SMADistanceChart({
               >
                 <Label
                   content={
-                    <ExtremeLabel value={formatDistance(maxBelow)} color="#dc2626" />
+                    <ExtremeLabel
+                      value={formatDistance(maxBelow)}
+                      color="#dc2626"
+                      side={labelSide(data, maxBelowDate)}
+                    />
                   }
                 />
               </ReferenceDot>

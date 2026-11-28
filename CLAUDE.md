@@ -30,7 +30,8 @@ client component: it fetches each ticker from one API route and computes everyth
 7. Excel is built in the browser (`lib/excelExport.ts`, loaded on first click).
 8. Phones (`PHONE_QUERY` in `lib/useMediaQuery.ts`): `components/SummaryCard.tsx` sits above the chart,
    `components/MobileSection.tsx` folds the sections below it, table pop-ups use `components/TipCell.tsx`
-   (built on demand; hover or tap), and the link button uses the phone's share sheet.
+   (built on demand; hover or tap), and the link button uses the phone's share sheet. Touch-screen sizing
+   (40px tap targets, 16px fields, 11px chart labels) is one `@media (pointer: coarse)` block in `globals.css`.
 9. Installable app: `app/manifest.ts`, icons drawn in `lib/appIcon.tsx` and served by `app/icon.tsx`,
    `app/apple-icon.tsx` and `app/app-icon/[size]/route.tsx`.
 

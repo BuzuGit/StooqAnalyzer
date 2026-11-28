@@ -82,7 +82,8 @@ export default function ChangesTable({ data, ticker, scale }: ChangesTableProps)
         <table className="w-full text-xs border-collapse">
           <thead>
             <tr className="bg-gray-700 text-white">
-              <th className="px-2 py-2 text-left font-medium">Year</th>
+              {/* The Year column stays put while the table scrolls sideways (phones). */}
+              <th className="px-2 py-2 text-left font-medium sticky left-0 z-10 bg-inherit">Year</th>
               {MONTHS.map((month) => (
                 <th key={month} className="px-2 py-2 text-center font-medium">
                   {month}
@@ -94,7 +95,9 @@ export default function ChangesTable({ data, ticker, scale }: ChangesTableProps)
           <tbody>
             {rows.map((year, rowIndex) => (
               <tr key={year.year} className={rowIndex % 2 === 0 ? 'bg-panel' : 'bg-panel-2'}>
-                <td className="px-2 py-1.5 font-medium text-content border-r border-line">{year.year}</td>
+                <td className="px-2 py-1.5 font-medium text-content border-r border-line sticky left-0 z-10 bg-inherit">
+                  {year.year}
+                </td>
                 {year.monthly.map((cell, monthIndex) => (
                   <Cell
                     key={monthIndex}

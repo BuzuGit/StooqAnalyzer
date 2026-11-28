@@ -86,6 +86,33 @@ body {
   textarea {
     font-size: 16px !important;
   }
+
+  /* A fingertip needs ~40-44px; the date presets were 24px, the example chips 28px,
+     the SMA toggles 21px. Touch screens only — the desktop layout is unchanged. */
+  button,
+  select,
+  input[type='date'] {
+    min-height: 40px;
+  }
+  button {
+    min-width: 40px;
+  }
+  /* Inline links (the footer's sources) can't grow without breaking the sentence;
+     padding widens what a tap hits without moving the text. */
+  footer a {
+    display: inline-block;
+    padding: 8px 0;
+  }
+
+  /* Chart annotations and small print were 10px; one size up on a phone screen.
+     CSS beats an SVG font-size attribute, so this reaches the Recharts labels too. */
+  .recharts-wrapper text[font-size='10'],
+  .recharts-wrapper text[font-size='9'] {
+    font-size: 11px;
+  }
+  .text-\[10px\] {
+    font-size: 11px;
+  }
 }
 
 /* Custom scrollbar for stats panel */

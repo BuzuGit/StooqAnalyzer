@@ -119,6 +119,8 @@ async function mapWithLimit<T, R>(items: T[], limit: number, task: (item: T) => 
  */
 const PARALLEL_REQUESTS: Partial<Record<DataSource, number>> = { google: 1, nbp: 1 };
 
+const LOG_UNAVAILABLE = 'A log axis cannot plot zero or negative values, and this view crosses both.';
+
 /**
  * Credited in the footer. Only sources that currently supply data — Stooq returns
  * here once it works again. GUS publishes under CC BY 4.0, which requires naming
@@ -636,8 +638,17 @@ export default function Home() {
 
   // % Return and Change cross zero, which a log axis cannot plot, so the selection is
   // ignored there rather than silently clipping the negative half of the series.
-  const effectiveLogScale =
-    logScale && effectiveChartView !== 'percent' && effectiveChartView !== 'change';
+  const logUnavailable = effectiveChartView === 'percent' || effectiveChartView === 'change';
+  const effectiveLogScale = logScale && !logUnavailable;
+
+  // The reason a tapped, unavailable chart button can't be used. Cleared after a few
+  // seconds, and whenever the view changes.
+  const [viewHint, setViewHint] = useState<string | null>(null);
+  useEffect(() => {
+    if (!viewHint) return;
+    const timer = setTimeout(() => setViewHint(null), 6000);
+    return () => clearTimeout(timer);
+  }, [viewHint]);
 
   // Focused asset for detail sections (used in both single and multi-ticker modes)
   const focusedIdx = Math.min(focusedTickerIndex, Math.max(tickers.length - 1, 0));
@@ -831,13 +842,25 @@ export default function Home() {
                   <button
                     key={opt.key}
                     type="button"
-                    onClick={() => setChartView(opt.key)}
-                    disabled={isLoading || opt.disabled}
+                    // An unavailable view answers a tap with its reason (a `disabled`
+                    // button ignores taps, and phones never show `title`).
+                    onClick={() => {
+                      if (opt.disabled) {
+                        setViewHint(opt.why ?? null);
+                      } else {
+                        setChartView(opt.key);
+                        setViewHint(null);
+                      }
+                    }}
+                    disabled={isLoading}
+                    aria-disabled={opt.disabled}
                     title={opt.disabled ? opt.why : undefined}
                     // Highlight follows the view actually on screen, not the stored
                     // selection — otherwise a fallback leaves a disabled button lit up
                     // while the chart shows something else.
                     className={`px-3 py-1 text-sm rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      opt.disabled ? 'opacity-40 cursor-not-allowed' : ''
+                    } ${
                       effectiveChartView === opt.key
                         ? 'bg-gray-700 text-white shadow-sm'
                         : 'text-muted hover:text-content'
@@ -859,17 +882,20 @@ export default function Home() {
                   <button
                     key={String(opt.key)}
                     type="button"
-                    onClick={() => setLogScale(opt.key)}
-                    disabled={
-                      isLoading ||
-                      (opt.key && (effectiveChartView === 'percent' || effectiveChartView === 'change'))
-                    }
-                    title={
-                      opt.key && (effectiveChartView === 'percent' || effectiveChartView === 'change')
-                        ? 'A log axis cannot plot zero or negative values, and this view crosses both.'
-                        : undefined
-                    }
+                    onClick={() => {
+                      if (opt.key && logUnavailable) {
+                        setViewHint(LOG_UNAVAILABLE);
+                      } else {
+                        setLogScale(opt.key);
+                        setViewHint(null);
+                      }
+                    }}
+                    disabled={isLoading}
+                    aria-disabled={opt.key && logUnavailable}
+                    title={opt.key && logUnavailable ? LOG_UNAVAILABLE : undefined}
                     className={`px-3 py-1 text-sm rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      opt.key && logUnavailable ? 'opacity-40 cursor-not-allowed' : ''
+                    } ${
                       effectiveLogScale === opt.key
                         ? 'bg-gray-700 text-white shadow-sm'
                         : 'text-muted hover:text-content'
@@ -888,6 +914,12 @@ export default function Home() {
                   : '% Return plots cumulative change from the first date in view; Price & drawdowns shades every stretch spent below a previous peak. '}
                 Log makes equal distances mean equal percentage moves.
               </span>
+              {/* Why the tapped button is unavailable — on its own line under the group. */}
+              {viewHint && (
+                <p role="status" className="basis-full text-xs text-amber-700 dark:text-amber-300">
+                  {viewHint}
+                </p>
+              )}
             </div>
 
             {/* Currency: as quoted, or every price re-expressed in złoty at that day's
