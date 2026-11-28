@@ -13,8 +13,12 @@ interface YahooSearchResponse {
   quotes?: Array<{ symbol?: string }>;
 }
 
+type Crumb = { cookie: string; crumb: string };
+
 /** Cached cookie + crumb; Yahoo sometimes starts requiring these on the data APIs. */
-let crumbCache: { cookie: string; crumb: string } | null = null;
+let crumbCache: Crumb | null = null;
+/** A crumb download under way, shared so parallel requests don't each start one. */
+let crumbPending: Promise<Crumb | null> | null = null;
 
 function setCookieHeader(res: Response): string {
   const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
@@ -27,9 +31,21 @@ function setCookieHeader(res: Response): string {
   return list.map((c) => c.split(';')[0]).join('; ');
 }
 
-/** Best-effort acquisition of Yahoo's anti-abuse cookie + crumb (yfinance-style). */
-async function fetchCrumb(): Promise<{ cookie: string; crumb: string } | null> {
-  if (crumbCache) return crumbCache;
+/**
+ * Yahoo's anti-abuse cookie + crumb (yfinance-style), best effort: the cached pair,
+ * or a new one. `fresh` throws the cached pair away first — Yahoo rotates it, and a
+ * server that kept the old one was refused on every Yahoo load until it restarted.
+ */
+function fetchCrumb(fresh = false): Promise<Crumb | null> {
+  if (fresh) crumbCache = null;
+  if (crumbCache) return Promise.resolve(crumbCache);
+  crumbPending ??= downloadCrumb().finally(() => {
+    crumbPending = null;
+  });
+  return crumbPending;
+}
+
+async function downloadCrumb(): Promise<Crumb | null> {
   try {
     const r1 = await fetchWithTimeout(
       'https://fc.yahoo.com/',
@@ -55,14 +71,26 @@ async function fetchCrumb(): Promise<{ cookie: string; crumb: string } | null> {
 
 /**
  * Fetch a Yahoo API path, resilient to the ways Yahoo breaks: falls back from
- * query1 to query2, and if a request is rejected (401/403) it obtains a
- * cookie+crumb and retries. Returns the Response (even 404, so the caller can
- * treat it as "not found"), or null if every host failed at the network level.
+ * query1 to query2, and if a request is rejected (401/403) it retries with a
+ * cookie+crumb — a new one, once, if Yahoo refuses the one this server kept.
+ * Returns the Response (even 404, so the caller can treat it as "not found"), or
+ * null if every host failed at the network level.
  */
 async function yahooApiFetch(pathWithQuery: string): Promise<Response | null> {
+  const sep = pathWithQuery.includes('?') ? '&' : '?';
+  const refused = (res: Response) => res.status === 401 || res.status === 403;
+  // At most one new crumb per request: refused with a brand-new one too, Yahoo is
+  // turning this server away, and asking again on the other host won't change that.
+  let refreshed = false;
   let lastRes: Response | null = null;
   for (const host of YAHOO_HOSTS) {
     const base = `https://${host}${pathWithQuery}`;
+    const withCrumb = (cr: Crumb) =>
+      fetchWithTimeout(
+        `${base}${sep}crumb=${encodeURIComponent(cr.crumb)}`,
+        { cache: 'no-store', headers: { 'User-Agent': UA, Cookie: cr.cookie } },
+        'Yahoo'
+      );
     try {
       // A timeout throws, which the catch below treats exactly like a network
       // error: fall through and try the other Yahoo host.
@@ -74,15 +102,15 @@ async function yahooApiFetch(pathWithQuery: string): Promise<Response | null> {
         },
         'Yahoo'
       );
-      if (res.status === 401 || res.status === 403) {
-        const cr = await fetchCrumb();
-        if (cr) {
-          const sep = pathWithQuery.includes('?') ? '&' : '?';
-          res = await fetchWithTimeout(
-            `${base}${sep}crumb=${encodeURIComponent(cr.crumb)}`,
-            { cache: 'no-store', headers: { 'User-Agent': UA, Cookie: cr.cookie } },
-            'Yahoo'
-          );
+      if (refused(res)) {
+        const kept = crumbCache;
+        let cr = await fetchCrumb();
+        if (cr) res = await withCrumb(cr);
+        // Refused with the crumb kept from earlier: Yahoo has rotated it.
+        if (cr && cr === kept && refused(res) && !refreshed) {
+          refreshed = true;
+          cr = await fetchCrumb(true);
+          if (cr) res = await withCrumb(cr);
         }
       }
       if (res.ok || res.status === 404) return res;

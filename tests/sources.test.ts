@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { exchangeDate, isIsin, yahooCandidates } from '../lib/yahoo';
+import { exchangeDate, fetchYahooData, isIsin, yahooCandidates, YahooUnavailableError } from '../lib/yahoo';
 import { googleCurrency, toGoogleSymbol } from '../lib/googlefinance';
 import { googleStandIn } from '../lib/yahooFallback';
 import { parseNbpTicker, nbpName } from '../lib/nbp';
@@ -256,5 +256,62 @@ describe('tickers from several sources', () => {
     assert.equal(prefixHint(parseTicker('fred:DGS1O', 'yahoo')), null, 'the source was named fine');
     assert.equal(prefixHint(parseTicker('WSE:WIG2O', 'google')), null);
     assert.equal(prefixHint(parseTicker('SPYY', 'yahoo')), null);
+  });
+});
+
+describe('Yahoo crumb', () => {
+  // A stand-in for Yahoo: the chart answers only with the crumb it currently accepts,
+  // and getcrumb hands out whichever one that is. The module keeps its crumb between
+  // these tests, as a server instance keeps it between requests.
+  let accepted = 'crumb-1';
+  let refusingAll = false;
+  let crumbsIssued = 0;
+  const chart = JSON.stringify({
+    chart: {
+      result: [
+        {
+          meta: { symbol: 'SPY', currency: 'USD', exchangeTimezoneName: 'America/New_York' },
+          timestamp: [1764340200, 1764599400],
+          indicators: { quote: [{ open: [1, 2], high: [1, 2], low: [1, 2], close: [1, 2], volume: [0, 0] }] },
+        },
+      ],
+    },
+  });
+
+  async function load() {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('https://fc.yahoo.com')) {
+        return new Response('', { status: 404, headers: { 'set-cookie': 'A3=session; Path=/' } });
+      }
+      if (url.includes('/v1/test/getcrumb')) {
+        crumbsIssued++;
+        return new Response(accepted);
+      }
+      return !refusingAll && url.includes(`crumb=${accepted}`)
+        ? new Response(chart)
+        : new Response('Invalid Crumb', { status: 401 });
+    }) as typeof fetch;
+    try {
+      return await fetchYahooData('SPY');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
+  it('gets a new crumb and retries when Yahoo stops accepting the one it kept', async () => {
+    assert.equal((await load()).data.length, 2);
+    assert.equal(crumbsIssued, 1);
+    accepted = 'crumb-2'; // Yahoo rotates it
+    assert.equal((await load()).data.length, 2, 'loads instead of failing until a restart');
+    assert.equal(crumbsIssued, 2);
+  });
+
+  it('asks for a new crumb only once per request when Yahoo refuses every one', async () => {
+    refusingAll = true;
+    const before = crumbsIssued;
+    await assert.rejects(load(), YahooUnavailableError);
+    assert.equal(crumbsIssued - before, 1);
   });
 });
