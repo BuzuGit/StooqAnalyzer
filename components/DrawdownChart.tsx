@@ -178,6 +178,7 @@ export default function DrawdownChart({
           data={isMulti ? mergedMultiData : data}
           margin={{ top: 5, right: 55, left: 0, bottom: 0 }}
           syncId="stockChart"
+          syncMethod="value"
         >
           <defs>
             {isMulti ? (

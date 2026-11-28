@@ -179,6 +179,7 @@ export default function SMADistanceChart({
             data={data}
             margin={{ top: 5, right: 55, left: 0, bottom: 0 }}
             syncId="stockChart"
+            syncMethod="value"
           >
             <defs>
               {/* Split fill gradient: green above 0, red below 0 */}

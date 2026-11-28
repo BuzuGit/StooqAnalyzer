@@ -16,6 +16,7 @@ import {
 } from 'recharts';
 import { StooqDataPoint, TrendSignal } from '@/lib/types';
 import { calculateTrendFollowingAnalysis } from '@/lib/statistics';
+import { displayDates, onDates } from '@/lib/downsample';
 import DateAxisTick, { computeEvenTicks, MONTHS } from './DateAxisTick';
 
 interface TrendFollowingSectionProps {
@@ -244,12 +245,26 @@ export default function TrendFollowingSection({
     return { buySignals, sellSignals, successfulRoundTrips, totalRoundTrips, successRate };
   }, [analysis]);
 
-  if (!analysis || analysis.chartData.length === 0) {
+  // The two charts draw a thinned copy of the daily curves (lib/downsample): every peak
+  // and trough of both strategies and both drawdowns, plus the signal dates the markers
+  // sit on. The statistics above still come from every day.
+  const plot = useMemo(() => {
+    if (!analysis) return null;
+    const keep = analysis.signalDates.slice(-20).map((s) => s.date);
+    const dips = displayDates(analysis.drawdownData, ['buyHoldDrawdown', 'trendFollowingDrawdown'], keep, 300);
+    const dates = displayDates(analysis.chartData, ['buyHold', 'trendFollowing'], dips ?? keep, 300);
+    return {
+      chartData: onDates(analysis.chartData, dates),
+      drawdownData: onDates(analysis.drawdownData, dates),
+    };
+  }, [analysis]);
+
+  if (!analysis || !plot || analysis.chartData.length === 0) {
     return null;
   }
 
-  const { chartData, drawdownData, buyHoldStats, trendFollowingStats, currentSignal, signalDates } =
-    analysis;
+  const { buyHoldStats, trendFollowingStats, currentSignal, signalDates } = analysis;
+  const { chartData, drawdownData } = plot;
 
   // Calculate date range for formatting
   const firstDate = chartData[0].date;

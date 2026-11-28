@@ -28,6 +28,7 @@ import {
 } from '@/lib/statistics';
 import { niceLogAxisScale } from '@/lib/axisScale';
 import { seriesScale } from '@/lib/seriesScale';
+import { DISPLAY_BUCKETS, displayDates, onDates } from '@/lib/downsample';
 import { useTheme } from '@/components/ThemeProvider';
 import { getChartTheme } from '@/lib/chartTheme';
 import DrawdownChart from './DrawdownChart';
@@ -447,6 +448,66 @@ export default function PriceChart({
       }));
   }, [isSingleTicker, tickersData, colorFor, priceTickers]);
 
+  // Find extreme points for markers, and the single-asset drawdown series (prices only).
+  const extremes = useMemo(
+    () => (isSingleTicker && primaryData.length > 0 ? findExtremes(primaryData) : null),
+    [isSingleTicker, primaryData]
+  );
+  const drawdownSeries = useMemo(
+    () =>
+      isSingleTicker && primaryIsPrice && primaryData.length > 0
+        ? calculateDrawdownSeries(primaryData)
+        : null,
+    [isSingleTicker, primaryIsPrice, primaryData]
+  );
+
+  // --- Thinning for drawing (lib/downsample) ---
+  // The price, drawdown and SMA-distance charts share one set of dates, so their synced
+  // tooltips keep pointing at the same day. Every date a marker or label is pinned to
+  // is kept; the rest is thinned to a few points per pixel column.
+  const plotDates = useMemo(() => {
+    const rows = drawdownData ?? displayData;
+    const keep: string[] = [];
+    if (extremes) keep.push(extremes.highPoint.date, extremes.lowPoint.date);
+    if (drawdownSeries) keep.push(drawdownSeries.maxDrawdownDate);
+    for (const period of underwaterPeriods) keep.push(period.midDate, period.troughDate);
+    if (smaDistanceData.length > 0) {
+      let above = smaDistanceData[0];
+      let below = smaDistanceData[0];
+      for (const point of smaDistanceData) {
+        if (point.distance > above.distance) above = point;
+        if (point.distance < below.distance) below = point;
+      }
+      keep.push(above.date, below.date, smaDistanceData[smaDistanceData.length - 1].date);
+    }
+    // More lines, fewer slices each, so a 10-asset comparison stays light too.
+    const buckets = Math.max(200, Math.round(DISPLAY_BUCKETS / Math.max(1, tickers.length)));
+    // The drawdown chart's own dips: a fall from a fresh high inside one slice isn't
+    // always that slice's lowest price, so its depth is kept on its own terms.
+    if (drawdownSeries) {
+      const dips = displayDates(drawdownSeries.data, ['drawdown'], [], buckets / 2);
+      if (dips) keep.push(...dips);
+    }
+    return displayDates(rows, tickers, keep, buckets);
+  }, [drawdownData, displayData, extremes, drawdownSeries, underwaterPeriods, smaDistanceData, tickers]);
+
+  const plotData = useMemo(
+    () => onDates(drawdownData ?? displayData, plotDates),
+    [drawdownData, displayData, plotDates]
+  );
+  const plotDrawdownData = useMemo(
+    () => (drawdownSeries ? onDates(drawdownSeries.data, plotDates) : []),
+    [drawdownSeries, plotDates]
+  );
+  const plotSmaDistanceData = useMemo(
+    () => onDates(smaDistanceData, plotDates),
+    [smaDistanceData, plotDates]
+  );
+  const plotMultiDrawdownData = useMemo(
+    () => multiDrawdownData?.map((series) => ({ ...series, data: onDates(series.data, plotDates) })),
+    [multiDrawdownData, plotDates]
+  );
+
   // Date range calculations — must be before early return so hooks below always run
   const lastDate = data.length > 0 ? data[data.length - 1].date : null;
   const firstDate = data.length > 0 ? data[0].date : null;
@@ -457,12 +518,13 @@ export default function PriceChart({
   const isLongRange = dateRangeDays > 365 * 5; // > 5 years
   const tickCount = 8;
 
-  // For medium range: compute explicit ticks and year-change set for two-line labels
+  // For medium range: compute explicit ticks and year-change set for two-line labels.
+  // From the plotted dates, since a tick can only sit on a date the chart was given.
   const mediumTicks = useMemo(() => {
-    if (isShortRange || isLongRange || data.length === 0) return undefined;
-    const dates = data.map(d => d.date);
+    if (isShortRange || isLongRange || plotData.length === 0) return undefined;
+    const dates = plotData.map(d => d.date);
     return computeEvenTicks(dates, tickCount);
-  }, [data, isShortRange, isLongRange, tickCount]);
+  }, [plotData, isShortRange, isLongRange, tickCount]);
 
   // Period length and CAGR of the currently displayed (filtered) primary series,
   // shown next to the single-ticker title. CAGR matches lib/statistics.
@@ -494,16 +556,6 @@ export default function PriceChart({
     );
   }
 
-  // Find extreme points for markers
-  const extremes = isSingleTicker && primaryData.length > 0
-    ? findExtremes(primaryData)
-    : null;
-
-  // Calculate drawdown series for single ticker (prices only)
-  const drawdownSeries = isSingleTicker && primaryIsPrice && primaryData.length > 0
-    ? calculateDrawdownSeries(primaryData)
-    : null;
-
   // Get current price and last date
   const currentPrice = isSingleTicker && primaryData.length > 0
     ? primaryData[primaryData.length - 1].close
@@ -526,8 +578,8 @@ export default function PriceChart({
     const ticks: string[] = [];
 
     for (let year = startYear; year <= endYear; year++) {
-      // Find the first data point in this year
-      const yearDate = data.find(d => new Date(d.date).getFullYear() === year)?.date;
+      // The first plotted point in this year (a tick must sit on a plotted date)
+      const yearDate = plotData.find(d => new Date(d.date).getFullYear() === year)?.date;
       if (yearDate && !ticks.includes(yearDate)) {
         ticks.push(yearDate);
       }
@@ -645,7 +697,7 @@ export default function PriceChart({
 
   // Whether to show X axis on price chart (hide if drawdown chart is shown below)
   const hasDrawdown = (isSingleTicker && drawdownSeries && drawdownSeries.data.length > 0) ||
-    (!isSingleTicker && multiDrawdownData && multiDrawdownData.length > 0);
+    (!isSingleTicker && plotMultiDrawdownData && plotMultiDrawdownData.length > 0);
   const showPriceChartXAxis = !hasDrawdown;
 
   return (
@@ -781,9 +833,12 @@ export default function PriceChart({
       <div className={isExpanded ? 'flex-[4_1_0%] min-h-[20rem]' : hasDrawdown ? "h-80" : "h-96"}>
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
-            data={drawdownData ?? displayData}
+            data={plotData}
             margin={{ top: 30, right: 55, left: 0, bottom: 0 }}
             syncId="stockChart"
+            // Synced by date, not by position: the SMA-distance series starts later
+            // (after its warm-up), so positions never lined up with the price chart.
+            syncMethod="value"
           >
             <defs>
               {tickers.map((ticker, index) => (
@@ -1052,7 +1107,7 @@ export default function PriceChart({
       {/* Drawdown Chart - single ticker */}
       {isSingleTicker && drawdownSeries && drawdownSeries.data.length > 0 && (
         <DrawdownChart
-          data={drawdownSeries.data}
+          data={plotDrawdownData}
           maxDrawdown={drawdownSeries.maxDrawdown}
           maxDrawdownDate={drawdownSeries.maxDrawdownDate}
           currentDrawdown={drawdownSeries.currentDrawdown}
@@ -1065,7 +1120,7 @@ export default function PriceChart({
       )}
 
       {/* Drawdown Chart - multi ticker */}
-      {!isSingleTicker && multiDrawdownData && multiDrawdownData.length > 0 && (
+      {!isSingleTicker && plotMultiDrawdownData && plotMultiDrawdownData.length > 0 && (
         <DrawdownChart
           data={[]}
           maxDrawdown={0}
@@ -1075,15 +1130,15 @@ export default function PriceChart({
           isLongRange={isLongRange}
           tickCount={tickCount}
           resolvedTicks={resolvedTicks}
-          multiData={multiDrawdownData}
+          multiData={plotMultiDrawdownData}
           expanded={isExpanded}
         />
       )}
 
       {/* SMA Distance Chart - single ticker only */}
-      {isSingleTicker && smaDistanceData.length > 0 && (
+      {isSingleTicker && plotSmaDistanceData.length > 0 && (
         <SMADistanceChart
-          data={smaDistanceData}
+          data={plotSmaDistanceData}
           isShortRange={isShortRange}
           isLongRange={isLongRange}
           tickCount={tickCount}

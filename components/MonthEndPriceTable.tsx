@@ -3,6 +3,7 @@
 import { YearlyData } from '@/lib/statistics';
 import { MONTH_NAMES as MONTHS, formatPrice } from '@/lib/format';
 import type { SeriesScale } from '@/lib/seriesScale';
+import TipCell from './TipCell';
 
 interface MonthEndPriceTableProps {
   data: YearlyData[];
@@ -62,25 +63,28 @@ function PriceCell({
   }
 
   return (
-    <td className={`${className} relative group cursor-help`}>
-      {formatPrice(price)}
-      <div className="absolute z-50 hidden group-hover:block top-full left-1/2 transform -translate-x-1/2 mt-1 px-3 py-2 text-xs bg-gray-900 text-white rounded-lg shadow-lg whitespace-pre min-w-max">
-        <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 border-4 border-transparent border-b-gray-900"></div>
-        <div className="font-mono">{formatPrice(price)}</div>
-        <div className="text-gray-300 mt-1">
-          {scale === 'ratio' ? 'Close' : 'Value'} on {date}
-        </div>
-        {change !== null && (
-          <div className="text-subtle mt-1 text-[10px]">
-            {change >= 0 ? '+' : ''}
-            {scale === 'ratio'
-              ? `${(change * 100).toFixed(2)}%`
-              : `${change.toFixed(2)}${scale === 'percent' ? ' pp' : ''}`}{' '}
-            vs prior month end
+    <TipCell
+      className={className}
+      tip={() => (
+        <>
+          <div className="font-mono">{formatPrice(price)}</div>
+          <div className="text-gray-300 mt-1">
+            {scale === 'ratio' ? 'Close' : 'Value'} on {date}
           </div>
-        )}
-      </div>
-    </td>
+          {change !== null && (
+            <div className="text-subtle mt-1 text-[10px]">
+              {change >= 0 ? '+' : ''}
+              {scale === 'ratio'
+                ? `${(change * 100).toFixed(2)}%`
+                : `${change.toFixed(2)}${scale === 'percent' ? ' pp' : ''}`}{' '}
+              vs prior month end
+            </div>
+          )}
+        </>
+      )}
+    >
+      {formatPrice(price)}
+    </TipCell>
   );
 }
 
@@ -152,7 +156,7 @@ export default function MonthEndPriceTable({ data, ticker, scale = 'ratio' }: Mo
         </div>
         <div className="flex items-center gap-1 ml-2">
           <span className="text-subtle">
-            {isPrice ? 'Closing price' : 'The value'} on the last trading day of each month — hover a cell for that date.
+            {isPrice ? 'Closing price' : 'The value'} on the last trading day of each month — point at or tap a cell for that date.
             Year End is December, or the latest month in a partial year.
           </span>
         </div>

@@ -152,7 +152,10 @@ export default function StatsPanel({ statistics, isLoading }: StatsPanelProps) {
   }
 
   return (
-    <div className="bg-panel-2 rounded-lg shadow-md overflow-hidden custom-scrollbar max-h-[calc(100vh-200px)] overflow-y-auto">
+    // Beside the chart (wide screens) the panel scrolls within the window's height. On a
+    // phone it sits below the chart, where a box scrolling inside a scrolling page hid
+    // most of the figures — there it simply takes the room it needs.
+    <div className="bg-panel-2 rounded-lg shadow-md overflow-hidden custom-scrollbar lg:max-h-[calc(100vh-200px)] lg:overflow-y-auto">
       {statistics.map((stats, index) => (
         <div key={stats.ticker} className={index > 0 ? 'border-t-4 border-line' : ''}>
           {/* Ticker Header */}

@@ -2,6 +2,7 @@
 
 import { YearlyData, ReturnCalcDetail } from '@/lib/statistics';
 import { MONTH_NAMES as MONTHS, formatPrice as formatPriceRaw } from '@/lib/format';
+import TipCell from './TipCell';
 
 interface ReturnsTableProps {
   data: YearlyData[];
@@ -83,26 +84,27 @@ function ReturnCell({
     return <td className={className}></td>;
   }
 
-  const tooltipContent = detail.startPrice !== null && detail.endPrice !== null
-    ? `${formatPrice(detail.endPrice)} / ${formatPrice(detail.startPrice)} - 1 = ${value.toFixed(2)}%\n` +
-      `From: ${formatDate(detail.startDate)}\n` +
-      `To: ${formatDate(detail.endDate)}`
-    : '';
+  const hasDetail = detail.startPrice !== null && detail.endPrice !== null;
 
   return (
-    <td className={`${className} relative group cursor-help`}>
+    <TipCell
+      className={className}
+      tip={
+        hasDetail
+          ? () => (
+              <>
+                <div className="font-mono">{formatPrice(detail.endPrice)} / {formatPrice(detail.startPrice)} - 1</div>
+                <div className="text-gray-300 mt-1">= {value.toFixed(2)}%</div>
+                <div className="text-subtle mt-1 text-[10px]">
+                  {formatDate(detail.startDate)} → {formatDate(detail.endDate)}
+                </div>
+              </>
+            )
+          : null
+      }
+    >
       {formatReturn(value)}
-      {tooltipContent && (
-        <div className="absolute z-50 hidden group-hover:block top-full left-1/2 transform -translate-x-1/2 mt-1 px-3 py-2 text-xs bg-gray-900 text-white rounded-lg shadow-lg whitespace-pre min-w-max">
-          <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 border-4 border-transparent border-b-gray-900"></div>
-          <div className="font-mono">{formatPrice(detail.endPrice)} / {formatPrice(detail.startPrice)} - 1</div>
-          <div className="text-gray-300 mt-1">= {value.toFixed(2)}%</div>
-          <div className="text-subtle mt-1 text-[10px]">
-            {formatDate(detail.startDate)} → {formatDate(detail.endDate)}
-          </div>
-        </div>
-      )}
-    </td>
+    </TipCell>
   );
 }
 
@@ -277,7 +279,7 @@ export default function ReturnsTable({ data, ticker }: ReturnsTableProps) {
         </div>
         <div className="flex items-center gap-1 ml-2">
           <span className="text-subtle">
-            Loss rate = negative periods / periods with data. Hover over cells to see calculation
+            Loss rate = negative periods / periods with data. Point at or tap a cell to see the calculation
             details
           </span>
         </div>
