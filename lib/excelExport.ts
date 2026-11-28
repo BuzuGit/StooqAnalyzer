@@ -99,7 +99,9 @@ function addStatsSheet(workbook: ExcelJS.Workbook, name: string, rows: StatExpor
 export async function buildExcelWorkbook(
   tickers: TickerData[],
   statistics: Statistics[],
-  priceBasis: 'close' | 'adjClose'
+  priceBasis: 'close' | 'adjClose',
+  /** Per ticker, what its prices are in — "USD", or "PLN (converted at NBP rates)". */
+  currencyLabels: Record<string, string> = {}
 ): Promise<Blob> {
   const workbook = new ExcelJS.Workbook();
   // No personal name in the file's properties — the app is the author.
@@ -112,7 +114,11 @@ export async function buildExcelWorkbook(
     const byDifference = seriesScale(td) !== 'ratio';
     const stats = statsByTicker.get(td.ticker);
     if (stats) {
-      addStatsSheet(workbook, `${td.ticker}_stats`, buildStatsRows(stats, { priceBasis }));
+      addStatsSheet(
+        workbook,
+        `${td.ticker}_stats`,
+        buildStatsRows(stats, { priceBasis, currency: currencyLabels[td.ticker] })
+      );
     }
     addSheet(workbook, `${td.ticker}_data`, buildDailyRows(td.data, byDifference), byDifference);
     addSheet(

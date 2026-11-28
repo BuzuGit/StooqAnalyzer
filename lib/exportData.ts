@@ -76,7 +76,8 @@ export interface StatExportRow {
  */
 export function buildStatsRows(
   stats: Statistics,
-  meta: { priceBasis: 'close' | 'adjClose' }
+  /** `currency` says what the prices are in, e.g. "PLN (converted at NBP rates)". */
+  meta: { priceBasis: 'close' | 'adjClose'; currency?: string }
 ): StatExportRow[] {
   if (stats.kind === 'value') return buildValueStatsRows(stats);
   const rows: StatExportRow[] = [];
@@ -93,6 +94,9 @@ export function buildStatsRows(
     value: meta.priceBasis === 'adjClose' ? 'Adjusted close' : 'Close',
     kind: 'text',
   });
+  if (meta.currency) {
+    rows.push({ section: 'PERIOD', label: 'Currency', value: meta.currency, kind: 'text' });
+  }
 
   pct('RETURNS', 'Period Return', stats.periodReturn);
   pct('RETURNS', 'CAGR', stats.cagr);
@@ -156,12 +160,22 @@ function buildValueStatsRows(stats: ValueStatistics): StatExportRow[] {
     { section: 'PERIOD', label: 'Observations', value: stats.totalDays, kind: 'integer' },
     level('Start', stats.startValue, stats.startDate),
     level('End', stats.endValue, stats.endDate),
-    {
-      section: 'VALUES',
-      label: isPercent ? 'Change (pp)' : 'Change',
-      value: stats.change,
-      kind: 'number',
-    },
+    ...(
+      [
+        ['Change', stats.change],
+        ['YTD Change', stats.ytdChange],
+        ['1Y Change', stats.oneYearChange],
+        ['3Y Change', stats.threeYearChange],
+        ['5Y Change', stats.fiveYearChange],
+      ] as [string, number | null][]
+    )
+      .filter((entry): entry is [string, number] => entry[1] !== null)
+      .map(([label, value]): StatExportRow => ({
+        section: 'VALUES',
+        label: isPercent ? `${label} (pp)` : label,
+        value,
+        kind: 'number',
+      })),
     level('Average', stats.average),
     level('Highest', stats.maxValue, stats.maxDate),
     level('Lowest', stats.minValue, stats.minDate),

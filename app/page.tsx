@@ -14,12 +14,14 @@ import RollingReturnsChart from '@/components/RollingReturnsChart';
 import AnnualReturnsChart from '@/components/AnnualReturnsChart';
 import ReturnsTable from '@/components/ReturnsTable';
 import MonthEndPriceTable from '@/components/MonthEndPriceTable';
+import ChangesTable from '@/components/ChangesTable';
 import CorrelationTable from '@/components/CorrelationTable';
 import { TickerData, ChartDataPoint, Statistics, ApiResponse } from '@/lib/types';
 import { ViewState, viewToQuery, viewFromQuery, saveLastView, loadLastView } from '@/lib/viewState';
 import {
   calculateStatistics,
   calculateValueStatistics,
+  calculateChangesTable,
   normalizeDataForChart,
   filterDataByDateRange,
   getDateRange,
@@ -27,6 +29,44 @@ import {
   YearlyData,
 } from '@/lib/statistics';
 import { SeriesScale, seriesScale } from '@/lib/seriesScale';
+import {
+  BASE_CURRENCY,
+  ConversionStatus,
+  FX_PROVIDER_LABELS,
+  FxProvider,
+  convertTickersToPln,
+  currenciesNeeded,
+  fxKey,
+  fxSourceFor,
+  normalizeCurrency,
+} from '@/lib/fx';
+
+/** Only prices have a currency to convert; a rate or an index of CPI doesn't. */
+const isPriceSeries = (td: TickerData) => seriesScale(td) === 'ratio';
+
+/** "USD", or "GBp (GBP pence)" so a London price in pence isn't read as pounds. */
+function quotedCurrencyLabel(code: string | undefined): string | undefined {
+  const quote = normalizeCurrency(code);
+  if (!quote || !code) return undefined;
+  return quote.factor === 1 ? quote.currency : `${code.trim()} (${quote.currency} ×0.01)`;
+}
+
+/** What one asset's prices are in, for the line under its name and the Excel sheet. */
+function currencyLabelFor(td: TickerData, status: ConversionStatus | undefined): string | undefined {
+  if (!status) return quotedCurrencyLabel(td.currency);
+  switch (status.kind) {
+    case 'converted':
+      return `${status.from} → ${BASE_CURRENCY} (${FX_PROVIDER_LABELS[status.provider]} rates)`;
+    case 'already':
+      return BASE_CURRENCY;
+    case 'not-a-price':
+      return undefined;
+    case 'unknown-currency':
+      return 'currency unknown — as quoted';
+    default:
+      return quotedCurrencyLabel(td.currency);
+  }
+}
 
 /**
  * The API's answer, or a readable error when what came back isn't the API's JSON —
@@ -131,11 +171,111 @@ export default function Home() {
   // Whether the loaded data supports adjusted close (Yahoo yes, Stooq no).
   const adjCloseAvailable = useMemo(() => hasAdjClose(rawTickersData), [rawTickersData]);
 
-  // Re-express the raw data on the chosen price basis (close vs adjusted close)
+  // --- Currency: as quoted, or re-priced in PLN (lib/fx) ---
+  const [displayCurrency, setDisplayCurrency] = useState<'native' | 'PLN'>('native');
+  const [fxProvider, setFxProvider] = useState<FxProvider>('nbp');
+  // Loaded CUR→PLN rate series and failed loads, both keyed by fxKey (provider:CUR).
+  const [fxRates, setFxRates] = useState<Record<string, { date: string; close: number }[]>>({});
+  const [fxFailures, setFxFailures] = useState<Record<string, string>>({});
+  const fxInFlight = useRef(new Set<string>());
+
+  const fxNeeded = useMemo(
+    () => (displayCurrency === 'PLN' ? currenciesNeeded(rawTickersData, isPriceSeries) : []),
+    [displayCurrency, rawTickersData]
+  );
+
+  // Fetch any rate series the loaded assets need, one at a time, through the same
+  // API as everything else (NBP pairs and Yahoo FX are ordinary tickers there), so
+  // they're cached the same way too.
+  useEffect(() => {
+    const missing = fxNeeded.filter((currency) => {
+      const key = fxKey(currency, fxProvider);
+      return !(key in fxRates) && !(key in fxFailures) && !fxInFlight.current.has(key);
+    });
+    if (missing.length === 0) return;
+    for (const currency of missing) fxInFlight.current.add(fxKey(currency, fxProvider));
+    void mapWithLimit(missing, 1, async (currency) => {
+      const key = fxKey(currency, fxProvider);
+      const { provider, ticker } = fxSourceFor(currency, fxProvider);
+      let failure: string | null = null;
+      try {
+        const params = new URLSearchParams({ tickers: ticker, source: provider });
+        const result = await readApiResponse(await fetch(`/api/stooq?${params.toString()}`));
+        const series = result.success ? result.data?.[0]?.data : undefined;
+        if (series && series.length > 0) {
+          setFxRates((prev) => ({ ...prev, [key]: series.map((p) => ({ date: p.date, close: p.close })) }));
+        } else {
+          failure = result.error || 'no rates returned';
+        }
+      } catch {
+        failure = 'network error';
+      }
+      if (failure !== null) {
+        const reason = failure;
+        setFxFailures((prev) => ({ ...prev, [key]: reason }));
+      }
+      fxInFlight.current.delete(key);
+    });
+  }, [fxNeeded, fxProvider, fxRates, fxFailures]);
+
+  // The data in the chosen currency. Everything downstream — price basis, filtering,
+  // statistics, charts, the Excel file — works on this.
+  const { currencyTickersData, conversion } = useMemo(() => {
+    if (displayCurrency !== 'PLN') {
+      return { currencyTickersData: rawTickersData, conversion: {} as Record<string, ConversionStatus> };
+    }
+    const result = convertTickersToPln(rawTickersData, fxProvider, fxRates, fxFailures, isPriceSeries);
+    return { currencyTickersData: result.data, conversion: result.status };
+  }, [displayCurrency, rawTickersData, fxProvider, fxRates, fxFailures]);
+
+  const currencyLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const td of rawTickersData) {
+      const label = currencyLabelFor(td, conversion[td.ticker]);
+      if (label) labels[td.ticker] = label;
+    }
+    return labels;
+  }, [rawTickersData, conversion]);
+
+  // The currency switch only means something when a loaded price isn't in PLN already.
+  const canConvert = useMemo(
+    () => currenciesNeeded(rawTickersData, isPriceSeries).length > 0,
+    [rawTickersData]
+  );
+
+  // One line per thing worth knowing about the conversion: rates still loading, a
+  // currency that couldn't be converted, a series that starts later in PLN.
+  const conversionNotes = useMemo(() => {
+    const notes: string[] = [];
+    const waiting = new Set<string>();
+    for (const td of rawTickersData) {
+      const status = conversion[td.ticker];
+      if (!status) continue;
+      if (status.kind === 'waiting') waiting.add(status.currency);
+      if (status.kind === 'failed') {
+        notes.push(`${td.ticker}: ${status.currency}→PLN rates couldn't be loaded (${status.error}) — shown in ${status.currency}.`);
+      }
+      if (status.kind === 'unknown-currency') {
+        notes.push(`${td.ticker}: the source doesn't say which currency it's priced in, so it's shown as quoted.`);
+      }
+      if (status.kind === 'converted' && status.firstDate && td.data[0] && status.firstDate > td.data[0].date) {
+        notes.push(
+          `${td.ticker} starts on ${status.firstDate} in PLN — there's no ${FX_PROVIDER_LABELS[status.provider]} ${status.from}→PLN rate before that.`
+        );
+      }
+      if (status.kind === 'converted' && status.provider !== fxProvider) {
+        notes.push(`${td.ticker}: NBP doesn't publish ${status.from}, so Yahoo's ${status.from}→PLN rate is used.`);
+      }
+    }
+    if (waiting.size > 0) notes.unshift(`Loading ${[...waiting].join(', ')}→PLN exchange rates…`);
+    return notes;
+  }, [rawTickersData, conversion, fxProvider]);
+
+  // Re-express the data on the chosen price basis (close vs adjusted close)
   // before any filtering/analysis, so charts and statistics stay consistent.
   const basisTickersData = useMemo<TickerData[]>(
-    () => tickersWithBasis(rawTickersData, priceBasis),
-    [rawTickersData, priceBasis]
+    () => tickersWithBasis(currencyTickersData, priceBasis),
+    [currencyTickersData, priceBasis]
   );
 
   // Filter data based on selected date range
@@ -309,6 +449,8 @@ export default function Home() {
     setChartView(view.view ?? 'price');
     setLogScale(!!view.log);
     setPriceBasis(view.basis ?? 'close');
+    setDisplayCurrency(view.currency === 'PLN' ? 'PLN' : 'native');
+    setFxProvider(view.fx ?? 'nbp');
     setRestoredTickers(view.tickers.join(', '));
     // A source switched off since the view was saved: show its notice, load nothing.
     if (isSourceAvailable(view.source)) loadTickers(view.tickers, view.source, null, view);
@@ -352,7 +494,9 @@ export default function Home() {
       // The data tabs hold the full sourced history, but the statistics tab mirrors
       // what's on screen — the panel's own figures, not a recomputation on a
       // different slice.
-      const blob = await buildExcelWorkbook(rawTickersData, statistics, priceBasis);
+      // In the currency on screen: PLN-converted data when that's what's shown, with
+      // each statistics sheet saying which currency its figures are in.
+      const blob = await buildExcelWorkbook(currencyTickersData, statistics, priceBasis, currencyLabels);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -366,12 +510,14 @@ export default function Home() {
         fred: 'FRED',
         gus: 'GUS',
       };
-      const { minDate, maxDate } = getDateRange(rawTickersData);
+      // Dates of what's actually in the file — in PLN a history can start later.
+      const { minDate, maxDate } = getDateRange(currencyTickersData);
       const tickerPart = rawTickersData
         .map((t) => t.ticker)
         .join('_')
         .replace(/[:/\\?*|"<>]/g, '-'); // strip filename-invalid chars (e.g. WSE:WIG20)
-      a.download = `${tickerPart}_${sourceName[dataSource]}_${minDate}_${maxDate}.xlsx`;
+      const currencyPart = displayCurrency === 'PLN' ? '_PLN' : '';
+      a.download = `${tickerPart}_${sourceName[dataSource]}${currencyPart}_${minDate}_${maxDate}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -381,7 +527,7 @@ export default function Home() {
     } finally {
       setIsDownloading(false);
     }
-  }, [rawTickersData, dataSource, statistics, priceBasis]);
+  }, [rawTickersData, currencyTickersData, currencyLabels, displayCurrency, dataSource, statistics, priceBasis]);
 
   const tickers = filteredTickersData.map((td) => td.ticker);
   const hasData = rawTickersData.length > 0;
@@ -392,15 +538,23 @@ export default function Home() {
   // back to price rather than rendering a chart the data can't support.
   // Drawdowns are falls from a peak in %, which only a price has.
   const drawdownAvailable = isSingleTicker && allRatio;
+  // Rates get a Change view in place of % Return: the move since the first date in
+  // view, in percentage points. Offered when everything on screen is a rate (or a
+  // series that reaches zero) — mixing it with % returns would put two units on one axis.
+  const allRates = tickers.length > 0 && tickers.every((t) => (scales[t] ?? 'ratio') !== 'ratio');
+  const allPercentRates = allRates && tickers.every((t) => scales[t] === 'percent');
+  const changeAvailable = chartData.length > 0 && allRates;
   const effectiveChartView: ChartView =
     (chartView === 'percent' && !percentAvailable) ||
-    (chartView === 'drawdown' && !drawdownAvailable)
+    (chartView === 'drawdown' && !drawdownAvailable) ||
+    (chartView === 'change' && !changeAvailable)
       ? 'price'
       : chartView;
 
-  // % Return crosses zero, which a log axis cannot plot, so the selection is ignored
-  // there rather than silently clipping the negative half of the series.
-  const effectiveLogScale = logScale && effectiveChartView !== 'percent';
+  // % Return and Change cross zero, which a log axis cannot plot, so the selection is
+  // ignored there rather than silently clipping the negative half of the series.
+  const effectiveLogScale =
+    logScale && effectiveChartView !== 'percent' && effectiveChartView !== 'change';
 
   // Focused asset for detail sections (used in both single and multi-ticker modes)
   const focusedIdx = Math.min(focusedTickerIndex, Math.max(tickers.length - 1, 0));
@@ -411,6 +565,10 @@ export default function Home() {
   // rolling returns, the monthly returns table. A rate gets none of them; its
   // month-end values table still applies.
   const focusedIsPrice = (scales[focusedTicker] ?? 'ratio') === 'ratio';
+  const changesTableData = useMemo(
+    () => (focusedIsPrice ? [] : calculateChangesTable(returnsTableData)),
+    [focusedIsPrice, returnsTableData]
+  );
 
   // The current view as a query string — '' until something is loaded. Dates equal to
   // the data's own ends are left out, so "Max" stays "Max" as new prices arrive.
@@ -426,8 +584,21 @@ export default function Home() {
       log: logScale,
       basis: priceBasis,
       focus: focusedIdx > 0 ? rawTickersData[focusedIdx]?.ticker : undefined,
+      currency: displayCurrency === 'PLN' ? 'PLN' : undefined,
+      fx: fxProvider,
     });
-  }, [rawTickersData, dataSource, dateRange, availableDateRange, chartView, logScale, priceBasis, focusedIdx]);
+  }, [
+    rawTickersData,
+    dataSource,
+    dateRange,
+    availableDateRange,
+    chartView,
+    logScale,
+    priceBasis,
+    focusedIdx,
+    displayCurrency,
+    fxProvider,
+  ]);
 
   // Keep the address and the remembered view in step with the screen. Only once data
   // is in — while a restored view is still loading, its address must stay intact.
@@ -530,13 +701,22 @@ export default function Home() {
               <div className="inline-flex rounded-lg border border-line p-0.5 bg-panel-2">
                 {(
                   [
-                    { key: 'price', label: 'Price', disabled: false, why: undefined },
-                    {
-                      key: 'percent',
-                      label: '% Return',
-                      disabled: !percentAvailable,
-                      why: 'Needs a positive starting value — % change from zero or a negative base is undefined.',
-                    },
+                    { key: 'price', label: allRates ? 'Value' : 'Price', disabled: false, why: undefined },
+                    // The second slot is % Return for prices and Change for rates —
+                    // the same idea (how far it moved since the start) in each one's unit.
+                    allRates
+                      ? {
+                          key: 'change',
+                          label: allPercentRates ? 'Change (pp)' : 'Change',
+                          disabled: !changeAvailable,
+                          why: undefined,
+                        }
+                      : {
+                          key: 'percent',
+                          label: '% Return',
+                          disabled: !percentAvailable,
+                          why: 'Prices only, from a positive start — a % change of a rate, or from zero or a negative base, means nothing.',
+                        },
                     {
                       key: 'drawdown',
                       label: 'Price & drawdowns',
@@ -579,10 +759,13 @@ export default function Home() {
                     key={String(opt.key)}
                     type="button"
                     onClick={() => setLogScale(opt.key)}
-                    disabled={isLoading || (opt.key && effectiveChartView === 'percent')}
+                    disabled={
+                      isLoading ||
+                      (opt.key && (effectiveChartView === 'percent' || effectiveChartView === 'change'))
+                    }
                     title={
-                      opt.key && effectiveChartView === 'percent'
-                        ? 'A log axis cannot plot zero or negative values, and % Return crosses both.'
+                      opt.key && (effectiveChartView === 'percent' || effectiveChartView === 'change')
+                        ? 'A log axis cannot plot zero or negative values, and this view crosses both.'
                         : undefined
                     }
                     className={`px-3 py-1 text-sm rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -596,11 +779,86 @@ export default function Home() {
                 ))}
               </div>
               <span className="text-xs text-muted">
-                % Return plots cumulative change from the first date in view; Price &amp;
-                drawdowns shades every stretch spent below a previous peak. Log makes equal
-                distances mean equal percentage moves.
+                {allRates
+                  ? `Change plots how far each series has moved since the first date in view${
+                      allPercentRates ? ', in percentage points (4% → 5% is +1 pp)' : ''
+                    }. `
+                  : '% Return plots cumulative change from the first date in view; Price & drawdowns shades every stretch spent below a previous peak. '}
+                Log makes equal distances mean equal percentage moves.
               </span>
             </div>
+
+            {/* Currency: as quoted, or every price re-expressed in złoty at that day's
+                rate. Shown when a loaded price isn't in PLN already (or PLN is on, so it
+                can be switched back). */}
+            {(canConvert || displayCurrency === 'PLN') && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-muted">Currency:</span>
+                <div className="inline-flex rounded-lg border border-line p-0.5 bg-panel-2">
+                  {(
+                    [
+                      { key: 'native', label: 'As quoted' },
+                      { key: 'PLN', label: 'PLN' },
+                    ] as { key: 'native' | 'PLN'; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setDisplayCurrency(opt.key)}
+                      disabled={isLoading}
+                      className={`px-3 py-1 text-sm rounded-md font-medium transition-colors disabled:cursor-not-allowed ${
+                        displayCurrency === opt.key
+                          ? 'bg-gray-700 text-white shadow-sm'
+                          : 'text-muted hover:text-content'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {displayCurrency === 'PLN' && (
+                  <>
+                    <span className="text-sm text-muted ml-1">Rates:</span>
+                    <div className="inline-flex rounded-lg border border-line p-0.5 bg-panel-2">
+                      {(['nbp', 'yahoo'] as FxProvider[]).map((provider) => (
+                        <button
+                          key={provider}
+                          type="button"
+                          onClick={() => setFxProvider(provider)}
+                          disabled={isLoading}
+                          className={`px-3 py-1 text-sm rounded-md font-medium transition-colors disabled:cursor-not-allowed ${
+                            fxProvider === provider
+                              ? 'bg-gray-700 text-white shadow-sm'
+                              : 'text-muted hover:text-content'
+                          }`}
+                        >
+                          {FX_PROVIDER_LABELS[provider]}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+                <span className="text-xs text-muted">
+                  {displayCurrency === 'PLN'
+                    ? fxProvider === 'nbp'
+                      ? 'Each price × that day’s NBP mid rate (table A), so returns include the currency’s move.'
+                      : 'Each price × that day’s Yahoo exchange rate, so returns include the currency’s move.'
+                    : 'Re-price everything in złoty at each day’s exchange rate.'}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* What happened on the way to PLN: rates loading, a currency that couldn't be
+            converted, a series that starts later because the rates do. */}
+        {displayCurrency === 'PLN' && conversionNotes.length > 0 && (
+          <div className="mb-4 p-3 rounded-lg border border-line bg-panel">
+            {conversionNotes.map((note) => (
+              <p key={note} className="text-sm text-muted">
+                {note}
+              </p>
+            ))}
           </div>
         )}
 
@@ -652,6 +910,7 @@ export default function Home() {
               rawTickersData={basisTickersData}
               view={effectiveChartView}
               logScale={effectiveLogScale}
+              currencyLabels={currencyLabels}
             />
           </div>
 
@@ -706,9 +965,22 @@ export default function Home() {
           <ReturnsTable data={returnsTableData} ticker={focusedTicker} />
         )}
 
+        {/* A rate's counterpart: monthly and yearly changes in percentage points */}
+        {tickers.length >= 1 && !focusedIsPrice && returnsTableData.length > 0 && (
+          <ChangesTable
+            data={changesTableData}
+            ticker={focusedTicker}
+            scale={scales[focusedTicker] === 'percent' ? 'percent' : 'difference'}
+          />
+        )}
+
         {/* Month-End Price Table */}
         {tickers.length >= 1 && returnsTableData.length > 0 && (
-          <MonthEndPriceTable data={returnsTableData} ticker={focusedTicker} />
+          <MonthEndPriceTable
+            data={returnsTableData}
+            ticker={focusedTicker}
+            scale={scales[focusedTicker] ?? 'ratio'}
+          />
         )}
 
         {/* Footer Info */}

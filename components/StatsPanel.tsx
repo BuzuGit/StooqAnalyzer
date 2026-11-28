@@ -84,10 +84,14 @@ function formatPercent(num: number, decimals: number = 2): string {
 function ValueStats({ stats }: { stats: ValueStatistics }) {
   const isPercent = stats.scale === 'percent';
   const value = (v: number) => (isPercent ? `${v.toFixed(2)}%` : v.toFixed(2));
-  const sign = stats.change > 0 ? '+' : '';
-  const change = isPercent
-    ? `${sign}${stats.change.toFixed(2)} pp`
-    : `${sign}${stats.change.toFixed(2)}`;
+  const change = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}${isPercent ? ' pp' : ''}`;
+  // Same trailing windows as the price panel's returns, shown only where they fit.
+  const trailing: [string, number | null][] = [
+    ['YTD Change', stats.ytdChange],
+    ['1Y Change', stats.oneYearChange],
+    ['3Y Change', stats.threeYearChange],
+    ['5Y Change', stats.fiveYearChange],
+  ];
 
   return (
     <>
@@ -96,10 +100,15 @@ function ValueStats({ stats }: { stats: ValueStatistics }) {
         <StatRow label="End" value={value(stats.endValue)} note={stats.endDate} />
         <StatRow
           label="Change"
-          value={change}
+          value={change(stats.change)}
           isPositive={stats.change > 0}
           isNegative={stats.change < 0}
         />
+        {trailing.map(([label, v]) =>
+          v === null ? null : (
+            <StatRow key={label} label={label} value={change(v)} isPositive={v > 0} isNegative={v < 0} />
+          )
+        )}
         <StatRow label="Average" value={value(stats.average)} />
         <StatRow label="Highest" value={value(stats.maxValue)} note={stats.maxDate} />
         <StatRow label="Lowest" value={value(stats.minValue)} note={stats.minDate} />

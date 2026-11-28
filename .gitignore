@@ -48,3 +48,6 @@ _ul
 
 # Claude Code local (per-machine) settings — may contain secrets
 .claude/settings.local.json
+
+# compiled tests (npm test)
+/.test-build/

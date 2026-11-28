@@ -1,6 +1,7 @@
 import type { DataSource } from '@/components/TickerInput';
 import type { ChartView } from '@/components/PriceChart';
 import type { PriceBasis } from './priceBasis';
+import type { FxProvider } from './fx';
 
 /**
  * Everything needed to reproduce what's on screen: what was loaded, and how it's shown.
@@ -24,10 +25,14 @@ export interface ViewState {
   basis?: PriceBasis;
   /** Asset the detail sections focus on. Omitted = the first ticker. */
   focus?: string;
+  /** 'PLN' = prices re-expressed in złoty. Omitted = as quoted. */
+  currency?: 'PLN';
+  /** Where the PLN rates come from. Omitted = NBP. */
+  fx?: FxProvider;
 }
 
 const SOURCES: DataSource[] = ['yahoo', 'stooq', 'twelvedata', 'google', 'nbp', 'fred', 'gus'];
-const VIEWS: ChartView[] = ['price', 'percent', 'drawdown'];
+const VIEWS: ChartView[] = ['price', 'percent', 'drawdown', 'change'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Same cap the data API enforces. */
 const MAX_TICKERS = 10;
@@ -48,6 +53,10 @@ export function viewToQuery(view: ViewState): string {
   if (view.log) pairs.push(['scale', 'log']);
   if (view.basis === 'adjClose') pairs.push(['basis', 'adj']);
   if (view.focus) pairs.push(['focus', view.focus]);
+  if (view.currency === 'PLN') {
+    pairs.push(['ccy', 'PLN']);
+    if (view.fx === 'yahoo') pairs.push(['fx', 'yahoo']);
+  }
   return pairs
     .map(([key, value]) => `${key}=${encodeURIComponent(value).replace(/%2C/gi, ',').replace(/%3A/gi, ':')}`)
     .join('&');
@@ -82,6 +91,8 @@ export function viewFromQuery(search: string): ViewState | null {
     log: params.get('scale') === 'log',
     basis: params.get('basis') === 'adj' ? 'adjClose' : undefined,
     focus: focus || undefined,
+    currency: params.get('ccy')?.toUpperCase() === 'PLN' ? 'PLN' : undefined,
+    fx: params.get('fx') === 'yahoo' ? 'yahoo' : undefined,
   };
 }
 

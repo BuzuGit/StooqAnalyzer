@@ -126,19 +126,26 @@ function decode(buffer: ArrayBuffer): string {
  * someone else's HTML: taking the first .csv link wherever it pointed would let a
  * changed or tampered page send this server to fetch from any host.
  */
+/**
+ * The file URL a link on GUS's page points to, if it is the expected file on GUS's own
+ * server; null for anything else. Underscores are ignored: GUS renamed the monthly
+ * file in late 2026 from …od1982roku_8.csv to …_od_1982_roku__102026_2.csv, and an
+ * exact match silently fell back to the stale copy (no September or October 2026).
+ */
+export function gusFileLink(href: string, frequency: Frequency): string | null {
+  const url = new URL(href, GUS_ORIGIN);
+  const isFile = url.pathname.replace(/_/g, '').includes(FILES[frequency].stem);
+  return url.origin === GUS_ORIGIN && isFile ? url.toString() : null;
+}
+
 async function findCsvUrl(frequency: Frequency): Promise<string> {
-  const { page, stem, fallback } = FILES[frequency];
+  const { page, fallback } = FILES[frequency];
   try {
     const res = await fetchWithTimeout(page, { next: { revalidate: CACHE_SECONDS } }, 'GUS');
     if (res.ok) {
       for (const [, href] of (await res.text()).matchAll(/href="([^"]+\.csv)"/gi)) {
-        const url = new URL(href, GUS_ORIGIN);
-        // Underscores are ignored: GUS renamed the monthly file in late 2026 from
-        // …od1982roku_8.csv to …_od_1982_roku__102026_2.csv, and an exact match
-        // silently fell back to the stale copy (no September or October 2026).
-        if (url.origin === GUS_ORIGIN && url.pathname.replace(/_/g, '').includes(stem)) {
-          return url.toString();
-        }
+        const link = gusFileLink(href, frequency);
+        if (link) return link;
       }
     }
   } catch {

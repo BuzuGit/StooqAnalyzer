@@ -2,17 +2,24 @@
 
 import { YearlyData } from '@/lib/statistics';
 import { MONTH_NAMES as MONTHS, formatPrice } from '@/lib/format';
+import type { SeriesScale } from '@/lib/seriesScale';
 
 interface MonthEndPriceTableProps {
   data: YearlyData[];
   ticker: string;
+  /** A rate's month-on-month move is a difference (pp), not a % of itself. */
+  scale?: SeriesScale;
 }
 
-/** Change vs the previous month-end, used only to tint the cell. */
+/**
+ * Change vs the previous month-end, used to tint the cell and in its tooltip: a
+ * fraction for a price, a plain difference for anything else.
+ */
 function monthChange(
   data: YearlyData[],
   yearIndex: number,
-  month: number
+  month: number,
+  byDifference: boolean
 ): number | null {
   const price = data[yearIndex].monthEndPrices[month];
   if (price === null) return null;
@@ -23,7 +30,9 @@ function monthChange(
   } else if (yearIndex > 0) {
     prior = data[yearIndex - 1].monthEndPrices[11]; // January compares to prior December
   }
-  if (prior === null || prior === 0) return null;
+  if (prior === null) return null;
+  if (byDifference) return price - prior;
+  if (prior === 0) return null;
   return price / prior - 1;
 }
 
@@ -40,11 +49,13 @@ function PriceCell({
   date,
   change,
   className,
+  scale,
 }: {
   price: number | null;
   date: string | null;
   change: number | null;
   className: string;
+  scale: SeriesScale;
 }) {
   if (price === null) {
     return <td className={className}></td>;
@@ -56,11 +67,16 @@ function PriceCell({
       <div className="absolute z-50 hidden group-hover:block top-full left-1/2 transform -translate-x-1/2 mt-1 px-3 py-2 text-xs bg-gray-900 text-white rounded-lg shadow-lg whitespace-pre min-w-max">
         <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 border-4 border-transparent border-b-gray-900"></div>
         <div className="font-mono">{formatPrice(price)}</div>
-        <div className="text-gray-300 mt-1">Close on {date}</div>
+        <div className="text-gray-300 mt-1">
+          {scale === 'ratio' ? 'Close' : 'Value'} on {date}
+        </div>
         {change !== null && (
           <div className="text-subtle mt-1 text-[10px]">
             {change >= 0 ? '+' : ''}
-            {(change * 100).toFixed(2)}% vs prior month end
+            {scale === 'ratio'
+              ? `${(change * 100).toFixed(2)}%`
+              : `${change.toFixed(2)}${scale === 'percent' ? ' pp' : ''}`}{' '}
+            vs prior month end
           </div>
         )}
       </div>
@@ -68,10 +84,11 @@ function PriceCell({
   );
 }
 
-export default function MonthEndPriceTable({ data, ticker }: MonthEndPriceTableProps) {
+export default function MonthEndPriceTable({ data, ticker, scale = 'ratio' }: MonthEndPriceTableProps) {
   if (data.length === 0) {
     return null;
   }
+  const isPrice = scale === 'ratio';
 
   // Most recent year first, matching the returns table above it. The change
   // lookups still index into `data`, which stays in ascending order.
@@ -79,7 +96,9 @@ export default function MonthEndPriceTable({ data, ticker }: MonthEndPriceTableP
 
   return (
     <div className="bg-panel rounded-lg shadow-md p-4 mt-4">
-      <h2 className="text-lg font-semibold text-content mb-4">{ticker} Month-End Prices</h2>
+      <h2 className="text-lg font-semibold text-content mb-4">
+        {ticker} Month-End {isPrice ? 'Prices' : 'Values'}
+      </h2>
 
       <div className="overflow-x-auto overflow-y-visible">
         <table className="w-full text-xs border-collapse">
@@ -101,13 +120,14 @@ export default function MonthEndPriceTable({ data, ticker }: MonthEndPriceTableP
                   {yearData.year}
                 </td>
                 {yearData.monthEndPrices.map((price, monthIndex) => {
-                  const change = monthChange(data, index, monthIndex);
+                  const change = monthChange(data, index, monthIndex, !isPrice);
                   return (
                     <PriceCell
                       key={monthIndex}
                       price={price}
                       date={yearData.monthEndDates[monthIndex]}
                       change={change}
+                      scale={scale}
                       className={`px-1 py-1.5 text-center border-r border-line ${getPriceColor(change)}`}
                     />
                   );
@@ -132,7 +152,7 @@ export default function MonthEndPriceTable({ data, ticker }: MonthEndPriceTableP
         </div>
         <div className="flex items-center gap-1 ml-2">
           <span className="text-subtle">
-            Closing price on the last trading day of each month — hover a cell for that date.
+            {isPrice ? 'Closing price' : 'The value'} on the last trading day of each month — hover a cell for that date.
             Year End is December, or the latest month in a partial year.
           </span>
         </div>
