@@ -18,8 +18,8 @@ const SOURCE_LABELS: Record<DataSource, string> = {
 const SOURCE_INFO: Record<DataSource, string> = {
   yahoo:
     'Broadest coverage: global stocks, ETFs, FX, crypto, and European funds by ISIN. Includes adjusted close (Close/Adj-Close toggle). Unofficial API — occasionally flaky. Indices (e.g. WIG20) have no history — use a tracking ETF.',
-  stooq:
-    'Global coverage incl. Polish listings and indices. Needs a working Stooq API key (STOOQ_API_KEY in Vercel) and may also ask for a CAPTCHA. Rate-limited per IP. No adjusted close.',
+  // Never shown while Stooq is switched off — its notice (lib/sources) takes this place.
+  stooq: 'Stooq — switched off: it refuses downloads without a valid API key.',
   twelvedata:
     'Stable official API (free API key set in Vercel). Free tier is US-only: US stocks & mutual funds work; no London/Warsaw listings, UCITS ETFs or ISINs. Raw prices only — its dividends feed (needed for adjusted close) is a paid endpoint, unlocked on the free tier for just a few sample symbols like AAPL, so Adj-Close mostly won’t appear. For adjusted close on any asset, use Yahoo. ~20y history, rate-limited.',
   google:
@@ -55,17 +55,8 @@ interface TickerInputProps {
 }
 
 const EXAMPLES: Record<DataSource, { label: string; value: string }[]> = {
-  stooq: [
-    { label: 'USDPLN', value: 'USDPLN' },
-    { label: 'WIG20', value: 'WIG20' },
-    { label: 'BTC.V', value: 'BTC.V' },
-    { label: 'IWDA.UK', value: 'IWDA.UK' },
-    { label: 'VWRA.UK', value: 'VWRA.UK' },
-    { label: 'EIMI.UK', value: 'EIMI.UK' },
-    { label: 'CSPX.UK', value: 'CSPX.UK' },
-    { label: 'VDTA.UK', value: 'VDTA.UK' },
-    { label: 'ETFBM40TR.PL', value: 'ETFBM40TR.PL' },
-  ],
+  // Switched off (lib/sources), so no examples to offer.
+  stooq: [],
   yahoo: [
     { label: 'KGH.WA', value: 'KGH.WA' },
     { label: 'PKO.WA', value: 'PKO.WA' },

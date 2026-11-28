@@ -19,8 +19,7 @@ export class TickerNotFoundError extends Error {
   }
 }
 
-/** `dispatcher` is a valid undici option (Stooq's proxy) that the DOM type omits. */
-type FetchInit = RequestInit & { dispatcher?: object };
+type FetchInit = RequestInit;
 
 /**
  * fetch that gives up rather than hanging, and names the source when it does.

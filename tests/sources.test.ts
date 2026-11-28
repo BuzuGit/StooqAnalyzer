@@ -6,7 +6,7 @@ import { googleStandIn } from '../lib/yahooFallback';
 import { parseNbpTicker, nbpName } from '../lib/nbp';
 import { parseFredSeriesPage, toFredSeriesId } from '../lib/fred';
 import { gusFileLink, toGusSeries, gusName } from '../lib/gus';
-import { toTwelveDataSymbol } from '../lib/twelvedata';
+import { fetchTwelveData, toTwelveDataSymbol, TWELVE_DATA_MAX_BARS } from '../lib/twelvedata';
 import { compactPoints } from '../lib/seriesPayload';
 import { seriesScale } from '../lib/seriesScale';
 import { point } from './helpers';
@@ -35,6 +35,15 @@ describe('Yahoo', () => {
     assert.deepEqual(yahooCandidates('IWDA.UK'), ['IWDA.L']);
     assert.deepEqual(yahooCandidates('KGH.WA'), ['KGH.WA']);
     assert.deepEqual(yahooCandidates('BTC-USD'), ['BTC-USD']);
+  });
+
+  it('translates Stooq-style suffixes', () => {
+    assert.deepEqual(yahooCandidates('aapl.us'), ['AAPL']);
+    assert.deepEqual(yahooCandidates('KGH.PL'), ['KGH.WA']);
+    assert.deepEqual(yahooCandidates('7203.JP'), ['7203.T']);
+    assert.deepEqual(yahooCandidates('OTP.HU'), ['OTP.BD']);
+    // .V: Yahoo's TSX Venture listing first, Stooq's crypto second.
+    assert.deepEqual(yahooCandidates('BTC.V'), ['BTC.V', 'BTC-USD']);
   });
 
   it('recognises an ISIN', () => {
@@ -126,6 +135,37 @@ describe('GUS', () => {
 });
 
 describe('Twelve Data', () => {
+  /** Run fetchTwelveData against a stand-in for the API returning `bars` daily bars. */
+  async function withBars(bars: number) {
+    const realFetch = globalThis.fetch;
+    const realKey = process.env.TWELVEDATA_API_KEY;
+    process.env.TWELVEDATA_API_KEY = 'test-key';
+    const start = Date.parse('2006-01-02');
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      const isSeries = String(url).includes('/time_series');
+      const values = Array.from({ length: bars }, (_, i) => {
+        const day = new Date(start + i * 86_400_000).toISOString().slice(0, 10);
+        return { datetime: day, open: '10', high: '11', low: '9', close: '10.5', volume: '100' };
+      });
+      return new Response(JSON.stringify(isSeries ? { status: 'ok', values } : { status: 'error', code: 403 }));
+    }) as typeof fetch;
+    try {
+      return await fetchTwelveData('AAPL');
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realKey === undefined) delete process.env.TWELVEDATA_API_KEY;
+      else process.env.TWELVEDATA_API_KEY = realKey;
+    }
+  }
+
+  it('says so when its 5,000-day limit cut the history short', async () => {
+    const full = await withBars(TWELVE_DATA_MAX_BARS);
+    assert.equal(full.data.length, TWELVE_DATA_MAX_BARS);
+    assert.match(full.notice ?? '', /at most 5,000 days .*AAPL starts on 2006-01-02/);
+    const short = await withBars(300);
+    assert.equal(short.notice, undefined, 'a shorter history is the whole history');
+  });
+
   it('maps app tickers to its symbols', () => {
     assert.deepEqual(toTwelveDataSymbol('BTC-USD'), { symbol: 'BTC/USD', params: '' });
     assert.deepEqual(toTwelveDataSymbol('USDPLN=X'), { symbol: 'USD/PLN', params: '' });

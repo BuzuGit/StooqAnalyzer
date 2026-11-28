@@ -6,8 +6,11 @@ import type { DataSource } from '@/components/TickerInput';
  * source can't be switched off in one and still reachable in the other.
  *
  * Stooq: since 2026 it refuses every CSV download without a valid API key, and the
- * app's key (April 2026) is refused too — even Stooq's own site now denies a person
- * who solved its CAPTCHA. Remove the entry once a working key is set in Vercel.
+ * app's key (April 2026) is refused too — even Stooq's own site denies a visitor
+ * (re-checked 2026-11-28: "Odmowa dostępu" on stooq.pl, "Access denied" on stooq.com,
+ * and no key on offer). Its client was then removed from the app; with a working key,
+ * restore it from git history or the send-stooq-requests-… branch (PR #18), set
+ * STOOQ_API_KEY in Vercel, and delete this entry.
  */
 export const UNAVAILABLE_SOURCES: Partial<Record<DataSource, string>> = {
   stooq:

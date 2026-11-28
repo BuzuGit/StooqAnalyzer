@@ -22,10 +22,8 @@ export function googleStandIn(ticker: string): string | null {
   return symbol.includes(':') || /^[A-Z]{1,6}$/.test(symbol) ? symbol : null;
 }
 
-export interface FallbackResult extends Series {
-  /** Set when Google stood in, telling the user what they're looking at. */
-  notice?: string;
-}
+/** A Yahoo series; its `notice` is set when Google stood in, saying what's on screen. */
+export type FallbackResult = Series;
 
 /**
  * Yahoo, with Google Finance standing in when Yahoo is down — timeouts, network

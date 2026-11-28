@@ -1,3 +1,6 @@
+/**
+ * One daily bar from any source. (The name is historical — the app began on Stooq.)
+ */
 export interface StooqDataPoint {
   date: string;
   open: number;
@@ -5,7 +8,7 @@ export interface StooqDataPoint {
   low: number;
   close: number;
   volume: number;
-  /** Adjusted close (dividends/splits). Available from Yahoo; absent for Stooq. */
+  /** Adjusted close (dividends/splits). From Yahoo, and Twelve Data where it has dividends. */
   adjClose?: number;
 }
 
@@ -31,6 +34,11 @@ export interface AssetName {
 /** A downloaded history plus its name. */
 export interface Series extends AssetName {
   data: StooqDataPoint[];
+  /**
+   * Something the reader should know about this load — Google standing in for Yahoo,
+   * or a history cut short by the source. Shown above the chart.
+   */
+  notice?: string;
 }
 
 export interface TickerData extends AssetName {
@@ -137,10 +145,6 @@ export interface ApiResponse {
   success: boolean;
   data?: TickerData[];
   error?: string;
-  /** Stooq only: set when a human must solve a CAPTCHA before data can be fetched. */
-  captchaRequired?: boolean;
-  /** Stooq only: session token to use with the CAPTCHA endpoints and the retry request. */
-  sessionToken?: string;
   /** Things the user should know about a successful load, e.g. a source that stood in for another. */
   notices?: string[];
 }
