@@ -19,12 +19,56 @@ import { TickerData, ChartDataPoint, Statistics, ApiResponse } from '@/lib/types
 import { ViewState, viewToQuery, viewFromQuery, saveLastView, loadLastView } from '@/lib/viewState';
 import {
   calculateStatistics,
+  calculateValueStatistics,
   normalizeDataForChart,
   filterDataByDateRange,
   getDateRange,
   calculateReturnsTable,
   YearlyData,
 } from '@/lib/statistics';
+import { SeriesScale, seriesScale } from '@/lib/seriesScale';
+
+/**
+ * The API's answer, or a readable error when what came back isn't the API's JSON —
+ * that's the hosting platform's own error page, almost always a timeout. Parsing it
+ * blindly used to show "Unexpected token 'A'… is not valid JSON".
+ */
+async function readApiResponse(response: Response): Promise<ApiResponse> {
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as ApiResponse;
+  } catch {
+    return {
+      success: false,
+      error:
+        response.status === 504 || response.status === 408
+          ? `The data source took too long to answer (HTTP ${response.status}). Try again in a minute.`
+          : `The server didn't answer properly (HTTP ${response.status}). Try again in a minute.`,
+    };
+  }
+}
+
+/** Run `task` over `items` with at most `limit` running at once; results keep input order. */
+async function mapWithLimit<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/**
+ * How many tickers of a source to request at once. Each ticker is its own request,
+ * so each gets the function's full time limit and its own cache entry. Google's
+ * proxy serves one ticker at a time (a lock in the script), and every NBP pair fans
+ * out ~25 requests of its own, so those two go one after another.
+ */
+const PARALLEL_REQUESTS: Partial<Record<DataSource, number>> = { google: 1, nbp: 1 };
 
 /**
  * Credited in the footer. Only sources that currently supply data — Stooq returns
@@ -106,32 +150,47 @@ export default function Home() {
     }));
   }, [basisTickersData, dateRange]);
 
-  // Calculate statistics from filtered data
+  // Price, rate or a level that reaches zero — decided once on each full history, so
+  // moving the date range never flips how a series is treated (lib/seriesScale).
+  const scales = useMemo<Record<string, SeriesScale>>(
+    () => Object.fromEntries(basisTickersData.map((td) => [td.ticker, seriesScale(td)])),
+    [basisTickersData]
+  );
+  const allRatio = Object.values(scales).every((scale) => scale === 'ratio');
+
+  // Calculate statistics from filtered data. A rate gets value statistics: returns,
+  // drawdowns and volatility divide by the values and mean nothing for it.
   const statistics = useMemo<Statistics[]>(() => {
     if (filteredTickersData.length === 0) return [];
 
     return filteredTickersData
       .filter((td) => td.data.length >= 2)
-      .map((tickerData) => calculateStatistics(tickerData.ticker, tickerData.data));
-  }, [filteredTickersData]);
+      .map((tickerData) => {
+        const scale = scales[tickerData.ticker] ?? 'ratio';
+        return scale === 'ratio'
+          ? calculateStatistics(tickerData.ticker, tickerData.data)
+          : calculateValueStatistics(tickerData.ticker, tickerData.data, scale);
+      });
+  }, [filteredTickersData, scales]);
 
-  // Calculate chart data from filtered data
+  // Calculate chart data from filtered data. A comparison is indexed to 100 — but a
+  // rate can't be, so any rate in the set shows every series as published.
   const chartData = useMemo<ChartDataPoint[]>(() => {
     if (filteredTickersData.length === 0) return [];
-    return normalizeDataForChart(filteredTickersData);
-  }, [filteredTickersData]);
+    return normalizeDataForChart(filteredTickersData, allRatio);
+  }, [filteredTickersData, allRatio]);
 
-  // Percent mode divides by each series' first value in view, so it needs every
-  // series to start positive. Economic series can sit at or below zero (FRED
-  // DFII10, NETEXP), where a % change has no meaning — the toggle is disabled
-  // rather than plotting a nonsense line.
+  // Percent mode divides by each series' first value in view, so it needs prices
+  // that start positive. A rate (DGS10), or a series at or below zero (DFII10,
+  // NETEXP), has no meaningful % change — the toggle is disabled rather than
+  // plotting a nonsense line.
   const percentAvailable = useMemo(() => {
-    if (chartData.length === 0) return false;
+    if (chartData.length === 0 || !allRatio) return false;
     return filteredTickersData.every(({ ticker }) => {
       const first = chartData.find((point) => typeof point[ticker] === 'number');
       return first !== undefined && (first[ticker] as number) > 0;
     });
-  }, [chartData, filteredTickersData]);
+  }, [chartData, filteredTickersData, allRatio]);
 
   // Calculate returns table data for focused ticker
   const returnsTableData = useMemo<YearlyData[]>(() => {
@@ -149,7 +208,7 @@ export default function Home() {
   // applied once the data is in, since they have to fit the dates it actually covers.
   const loadTickers = useCallback(
     async (
-      tickers: string[],
+      requested: string[],
       selectedSource: DataSource,
       sessionToken?: string | null,
       restore?: ViewState
@@ -158,32 +217,59 @@ export default function Home() {
       setError(null);
       setNotices([]);
 
-      try {
-        const params = new URLSearchParams({
-          tickers: tickers.join(','),
-          source: selectedSource,
-        });
-        if (selectedSource === 'stooq' && sessionToken) {
-          params.set('session', sessionToken);
-        }
+      // The same ticker twice (KGH.WA, kgh.wa) would chart one line over the other.
+      const seen = new Set<string>();
+      const tickers = requested.filter((t) => {
+        const key = t.toUpperCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
 
-        const response = await fetch(`/api/stooq?${params.toString()}`);
-        const result: ApiResponse = await response.json();
+      try {
+        // One request per ticker: each gets the server's full time limit and its own
+        // cache entry (adding a ticker to a view re-downloads nothing), responses stay
+        // far below Vercel's 4.5 MB cap, and one bad ticker no longer sinks the rest.
+        // Stooq is the exception — its tickers share one CAPTCHA session.
+        const batches = selectedSource === 'stooq' ? [tickers] : tickers.map((t) => [t]);
+        const results = await mapWithLimit(
+          batches,
+          PARALLEL_REQUESTS[selectedSource] ?? batches.length,
+          async (batch): Promise<ApiResponse> => {
+            const params = new URLSearchParams({ tickers: batch.join(','), source: selectedSource });
+            if (selectedSource === 'stooq' && sessionToken) params.set('session', sessionToken);
+            try {
+              return await readApiResponse(await fetch(`/api/stooq?${params.toString()}`));
+            } catch {
+              return { success: false, error: 'Network error — check the connection and try again.' };
+            }
+          }
+        );
 
         // Stooq needs a human CAPTCHA — remember the request and open the modal.
-        if (result.captchaRequired && result.sessionToken) {
+        const captcha = results.find((r) => r.captchaRequired && r.sessionToken);
+        if (captcha?.sessionToken) {
           setPendingTickers(tickers);
-          setCaptchaToken(result.sessionToken);
+          setCaptchaToken(captcha.sessionToken);
           setIsLoading(false);
           return;
         }
 
-        if (!result.success || !result.data) {
-          throw new Error(result.error || 'Failed to fetch data');
+        const data = results.flatMap((r) => (r.success && r.data ? r.data : []));
+        const failures = results.flatMap((r, i) =>
+          r.success && r.data ? [] : [`${batches[i].join(', ')}: ${r.error || 'Failed to fetch data'}`]
+        );
+        if (data.length === 0) {
+          throw new Error(failures.join('\n') || 'Failed to fetch data');
         }
 
-        const data = result.data;
-        setNotices(result.notices ?? []);
+        // The tickers that did load are shown; the ones that didn't are named.
+        setError(
+          failures.length > 0
+            ? `Couldn't load ${failures.length} of ${batches.length}:\n${failures.join('\n')}`
+            : null
+        );
+        setNotices(results.flatMap((r) => r.notices ?? []));
         setRawTickersData(data);
         setDataSource(selectedSource);
         const focus = restore?.focus?.toUpperCase();
@@ -253,26 +339,20 @@ export default function Home() {
     setDateRange({ start: startDate, end: endDate });
   }, []);
 
-  // Export the whole sourced (unfiltered) data to an Excel workbook.
+  // Export the whole sourced (unfiltered) data to an Excel workbook, built right here
+  // in the browser (lib/excelExport) — no upload, so no server size limit.
   const [isDownloading, setIsDownloading] = useState(false);
   const handleDownloadExcel = useCallback(async () => {
     if (rawTickersData.length === 0) return;
     setIsDownloading(true);
     setError(null);
     try {
-      const response = await fetch('/api/export', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // The data tabs hold the full sourced history, but the statistics tab mirrors
-        // what's on screen — so the panel's own figures go along with the request
-        // rather than being recomputed server-side on a different slice.
-        body: JSON.stringify({ tickers: rawTickersData, statistics, priceBasis }),
-      });
-      if (!response.ok) {
-        const msg = await response.json().catch(() => ({}));
-        throw new Error(msg.error || 'Failed to generate Excel file');
-      }
-      const blob = await response.blob();
+      // Loaded on first click, so ExcelJS isn't part of the page's initial download.
+      const { buildExcelWorkbook } = await import('@/lib/excelExport');
+      // The data tabs hold the full sourced history, but the statistics tab mirrors
+      // what's on screen — the panel's own figures, not a recomputation on a
+      // different slice.
+      const blob = await buildExcelWorkbook(rawTickersData, statistics, priceBasis);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -310,9 +390,11 @@ export default function Home() {
   // A selected view can stop being valid without the user touching it — loading a
   // second ticker rules out the drawdown view, a new source can start at zero. Fall
   // back to price rather than rendering a chart the data can't support.
+  // Drawdowns are falls from a peak in %, which only a price has.
+  const drawdownAvailable = isSingleTicker && allRatio;
   const effectiveChartView: ChartView =
     (chartView === 'percent' && !percentAvailable) ||
-    (chartView === 'drawdown' && !isSingleTicker)
+    (chartView === 'drawdown' && !drawdownAvailable)
       ? 'price'
       : chartView;
 
@@ -325,6 +407,10 @@ export default function Home() {
   const focusedTicker = tickers[focusedIdx] || '';
   const focusedData = filteredTickersData[focusedIdx]?.data || [];
   const rawFocusedData = basisTickersData[focusedIdx]?.data || [];
+  // The sections below the chart are all returns — trend following, annual and
+  // rolling returns, the monthly returns table. A rate gets none of them; its
+  // month-end values table still applies.
+  const focusedIsPrice = (scales[focusedTicker] ?? 'ratio') === 'ratio';
 
   // The current view as a query string — '' until something is loaded. Dates equal to
   // the data's own ends are left out, so "Max" stays "Max" as new prices arrive.
@@ -454,8 +540,10 @@ export default function Home() {
                     {
                       key: 'drawdown',
                       label: 'Price & drawdowns',
-                      disabled: !isSingleTicker,
-                      why: 'Single asset only — a normalized multi-asset chart has no one price level to track peaks against.',
+                      disabled: !drawdownAvailable,
+                      why: !isSingleTicker
+                        ? 'Single asset only — a normalized multi-asset chart has no one price level to track peaks against.'
+                        : 'Prices only — a fall from a peak in % means nothing for a rate or a series that reaches zero.',
                     },
                   ] as { key: ChartView; label: string; disabled: boolean; why?: string }[]
                 ).map((opt) => (
@@ -535,12 +623,13 @@ export default function Home() {
               </svg>
               <span className="text-red-700 font-medium">Error</span>
             </div>
-            <p className="mt-1 text-red-600">{error}</p>
+            {/* One line per ticker that failed, so pre-line keeps the breaks. */}
+            <p className="mt-1 text-red-600 whitespace-pre-line">{error}</p>
           </div>
         )}
 
         {/* Heads-ups about a load that worked, just not the usual way */}
-        {!error && notices.length > 0 && (
+        {notices.length > 0 && (
           <div className="mb-4 p-3 rounded-lg border border-line bg-panel">
             {notices.map((notice) => (
               <p key={notice} className="text-sm text-amber-700 dark:text-amber-300">
@@ -575,7 +664,7 @@ export default function Home() {
         </div>
 
         {/* Correlation between assets - Only for multi-ticker */}
-        {tickers.length > 1 && <CorrelationTable tickersData={filteredTickersData} />}
+        {tickers.length > 1 && <CorrelationTable tickersData={filteredTickersData} scales={scales} />}
 
         {/* Focus asset selector - Only for multi-ticker */}
         {tickers.length > 1 && (
@@ -594,7 +683,7 @@ export default function Home() {
         )}
 
         {/* Trend Following Section */}
-        {tickers.length >= 1 && focusedData.length >= 252 && (
+        {tickers.length >= 1 && focusedIsPrice && focusedData.length >= 252 && (
           <TrendFollowingSection
             data={focusedData}
             rawData={rawFocusedData}
@@ -603,17 +692,17 @@ export default function Home() {
         )}
 
         {/* Annual Returns Bar Chart */}
-        {tickers.length >= 1 && returnsTableData.length > 0 && (
+        {tickers.length >= 1 && focusedIsPrice && returnsTableData.length > 0 && (
           <AnnualReturnsChart data={returnsTableData} ticker={focusedTicker} />
         )}
 
         {/* Rolling Returns Chart */}
-        {tickers.length >= 1 && focusedData.length >= 252 && (
+        {tickers.length >= 1 && focusedIsPrice && focusedData.length >= 252 && (
           <RollingReturnsChart data={focusedData} ticker={focusedTicker} />
         )}
 
         {/* Monthly Returns Table */}
-        {tickers.length >= 1 && returnsTableData.length > 0 && (
+        {tickers.length >= 1 && focusedIsPrice && returnsTableData.length > 0 && (
           <ReturnsTable data={returnsTableData} ticker={focusedTicker} />
         )}
 

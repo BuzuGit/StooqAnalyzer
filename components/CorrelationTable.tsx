@@ -8,9 +8,12 @@ import {
   CorrelationCell,
   CorrelationFrequency,
 } from '@/lib/statistics';
+import type { SeriesScale } from '@/lib/seriesScale';
 
 interface CorrelationTableProps {
   tickersData: TickerData[];
+  /** Per ticker; a rate is correlated on its changes in value, not % returns. */
+  scales?: Record<string, SeriesScale>;
 }
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -63,13 +66,16 @@ function CorrelationValueCell({
   );
 }
 
-export default function CorrelationTable({ tickersData }: CorrelationTableProps) {
+const ALL_PRICES: Record<string, SeriesScale> = {};
+
+export default function CorrelationTable({ tickersData, scales = ALL_PRICES }: CorrelationTableProps) {
   const [frequency, setFrequency] = useState<CorrelationFrequency>('daily');
 
   const pairs = useMemo(
-    () => calculateCorrelations(tickersData, frequency),
-    [tickersData, frequency]
+    () => calculateCorrelations(tickersData, frequency, scales),
+    [tickersData, frequency, scales]
   );
+  const hasRates = Object.values(scales).some((scale) => scale !== 'ratio');
 
   // The longest window starts where the pair's history begins — label the column
   // with that month. Falls back to "Max" when pairs don't all start together.
@@ -108,6 +114,7 @@ export default function CorrelationTable({ tickersData }: CorrelationTableProps)
         </div>
         <span className="text-xs text-muted">
           Pearson correlation of {frequency} returns, over the dates both assets traded.
+          {hasRates && ' Rates are measured by their change in value, not a % return.'}
         </span>
       </div>
 

@@ -27,7 +27,7 @@ const FILES: Record<Frequency, { page: string; stem: string; fallback: string }>
   monthly: {
     page: `${CPI_PAGES}/miesieczne-wskazniki-cen-towarow-i-uslug-konsumpcyjnych-od-1982-roku/`,
     stem: 'miesiecznewskaznikicentowarowiuslugkonsumpcyjnychod1982roku',
-    fallback: `${GUS_ORIGIN}/download/gfx/portalinformacyjny/pl/defaultstronaopisowa/4741/1/1/miesiecznewskaznikicentowarowiuslugkonsumpcyjnychod1982roku_8.csv`,
+    fallback: `${GUS_ORIGIN}/download/gfx/portalinformacyjny/pl/defaultstronaopisowa/4741/1/1/miesieczne_wskazniki_cen_towarow_i_uslug_konsumpcyjnych_od_1982_roku__102026_2.csv`,
   },
   annual: {
     page: `${CPI_PAGES}/roczne-wskazniki-cen-towarow-i-uslug-konsumpcyjnych/`,
@@ -133,7 +133,12 @@ async function findCsvUrl(frequency: Frequency): Promise<string> {
     if (res.ok) {
       for (const [, href] of (await res.text()).matchAll(/href="([^"]+\.csv)"/gi)) {
         const url = new URL(href, GUS_ORIGIN);
-        if (url.origin === GUS_ORIGIN && url.pathname.includes(stem)) return url.toString();
+        // Underscores are ignored: GUS renamed the monthly file in late 2026 from
+        // …od1982roku_8.csv to …_od_1982_roku__102026_2.csv, and an exact match
+        // silently fell back to the stale copy (no September or October 2026).
+        if (url.origin === GUS_ORIGIN && url.pathname.replace(/_/g, '').includes(stem)) {
+          return url.toString();
+        }
       }
     }
   } catch {
@@ -210,7 +215,8 @@ export function toGusSeries(ticker: string): string {
 
 export function gusName(ticker: string): AssetName {
   const symbol = toGusSeries(ticker);
-  return { name: SERIES[symbol].title, symbol };
+  const spec = SERIES[symbol];
+  return { name: spec.title, symbol, ...(spec.kind === 'rate' ? { kind: 'rate' as const } : {}) };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { Series, StooqDataPoint } from './types';
-import { fetchWithTimeout } from './http';
+import { fetchWithTimeout, TickerNotFoundError } from './http';
 import { currencyPairName } from './format';
 
 /**
@@ -103,7 +103,9 @@ export async function fetchGoogleFinance(ticker: string): Promise<Series> {
 
   const json: GoogleFinanceResponse = await res.json();
   if (json.error) {
-    throw new Error(`Google Finance: ${json.error} (ticker ${ticker} → ${symbol}).`);
+    // The script answers "no data for <ticker>" for a symbol GOOGLEFINANCE doesn't know.
+    const NotFound = /^no data\b/i.test(json.error) ? TickerNotFoundError : Error;
+    throw new NotFound(`Google Finance: ${json.error} (ticker ${ticker} → ${symbol}).`);
   }
 
   const data: StooqDataPoint[] = [];

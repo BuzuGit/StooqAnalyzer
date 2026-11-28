@@ -15,6 +15,11 @@ export interface AssetName {
   name?: string;
   /** The symbol the source filed it under, e.g. IWMO.L for a typed IWMO.UK. */
   symbol?: string;
+  /**
+   * 'rate' when the source says the values are themselves percentages — an inflation
+   * rate, a bond yield. Absent for prices and index levels. See lib/seriesScale.
+   */
+  kind?: 'rate';
 }
 
 /** A downloaded history plus its name. */
@@ -40,7 +45,9 @@ export interface PeriodExtreme {
   value: number;
 }
 
-export interface Statistics {
+/** A price or index level: everything is measured as returns and ratios. */
+export interface PriceStatistics {
+  kind: 'price';
   // Data section
   ticker: string;
   startDate: string;
@@ -84,6 +91,32 @@ export interface Statistics {
   annualizedStd: number;
   sharpeRatio: number;
 }
+
+/**
+ * A series whose values aren't prices — a rate in % (inflation, a yield) or a level
+ * that reaches zero or below. Returns, CAGR and drawdowns divide by the values and
+ * mean nothing there, so it is described by its values and how far they moved.
+ */
+export interface ValueStatistics {
+  kind: 'value';
+  /** 'percent': the values are rates in %, so a change is in percentage points. */
+  scale: 'percent' | 'difference';
+  ticker: string;
+  startDate: string;
+  endDate: string;
+  totalDays: number;
+  startValue: number;
+  endValue: number;
+  /** endValue − startValue. */
+  change: number;
+  average: number;
+  minValue: number;
+  minDate: string;
+  maxValue: number;
+  maxDate: string;
+}
+
+export type Statistics = PriceStatistics | ValueStatistics;
 
 export interface ApiResponse {
   success: boolean;

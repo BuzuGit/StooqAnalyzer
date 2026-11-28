@@ -27,6 +27,7 @@ import {
   formatDaysAsPeriod,
 } from '@/lib/statistics';
 import { niceLogAxisScale } from '@/lib/axisScale';
+import { seriesScale } from '@/lib/seriesScale';
 import { useTheme } from '@/components/ThemeProvider';
 import { getChartTheme } from '@/lib/chartTheme';
 import DrawdownChart from './DrawdownChart';
@@ -230,6 +231,16 @@ export default function PriceChart({
     [rawTickersData, primaryTicker]
   );
 
+  // Which series are prices. A rate (or a series that reaches zero) gets no drawdown
+  // or SMA-distance chart — both are % of the value — and a comparison containing one
+  // is shown as published rather than indexed to 100 (see lib/seriesScale).
+  const priceTickers = useMemo(
+    () => new Set(rawTickersData.filter((td) => seriesScale(td) === 'ratio').map((td) => td.ticker)),
+    [rawTickersData]
+  );
+  const primaryIsPrice = priceTickers.has(primaryTicker);
+  const normalized = !isSingleTicker && tickers.every((t) => priceTickers.has(t));
+
   // Calculate SMA from full history, then merge into filtered chart data
   const chartDataWithSMA = useMemo(() => {
     if (!isSingleTicker || (!show50SMA && !show200SMA)) {
@@ -384,22 +395,24 @@ export default function PriceChart({
 
   // Calculate SMA distance data for the distance chart
   const smaDistanceData = useMemo(() => {
-    if (!isSingleTicker || primaryData.length === 0) return [];
+    if (!isSingleTicker || !primaryIsPrice || primaryData.length === 0) return [];
     const smaData = calculateSMA(rawPrimaryData, distanceSMAPeriod);
     return calculateSMADistance(primaryData, smaData);
-  }, [isSingleTicker, primaryData, rawPrimaryData, distanceSMAPeriod]);
+  }, [isSingleTicker, primaryIsPrice, primaryData, rawPrimaryData, distanceSMAPeriod]);
 
-  // Calculate drawdown series for multi-ticker mode
+  // Calculate drawdown series for multi-ticker mode — prices only, each keeping the
+  // colour of its line above.
   const multiDrawdownData = useMemo(() => {
     if (isSingleTicker) return undefined;
     return tickersData
-      .filter(td => td.data.length > 0)
-      .map((td, index) => ({
+      .map((td, index) => ({ td, color: colorFor(index) }))
+      .filter(({ td }) => td.data.length > 0 && priceTickers.has(td.ticker))
+      .map(({ td, color }) => ({
         ticker: td.ticker,
         data: calculateDrawdownSeries(td.data).data,
-        color: colorFor(index),
+        color,
       }));
-  }, [isSingleTicker, tickersData, colorFor]);
+  }, [isSingleTicker, tickersData, colorFor, priceTickers]);
 
   // Date range calculations — must be before early return so hooks below always run
   const lastDate = data.length > 0 ? data[data.length - 1].date : null;
@@ -435,9 +448,10 @@ export default function PriceChart({
     const y = Math.floor(totalMonths / 12);
     const mo = totalMonths % 12;
     const period = y > 0 ? `${y}y ${mo}m` : `${mo}m`;
-    const cagrStr = `${cagr >= 0 ? '+' : ''}${cagr.toFixed(1)}%`;
+    // A CAGR of a rate means nothing — the period alone is shown for one.
+    const cagrStr = primaryIsPrice ? `${cagr >= 0 ? '+' : ''}${cagr.toFixed(1)}%` : null;
     return { period, cagr: cagrStr };
-  }, [isSingleTicker, primaryData]);
+  }, [isSingleTicker, primaryData, primaryIsPrice]);
 
   if (data.length === 0) {
     return (
@@ -452,8 +466,8 @@ export default function PriceChart({
     ? findExtremes(primaryData)
     : null;
 
-  // Calculate drawdown series for single ticker
-  const drawdownSeries = isSingleTicker && primaryData.length > 0
+  // Calculate drawdown series for single ticker (prices only)
+  const drawdownSeries = isSingleTicker && primaryIsPrice && primaryData.length > 0
     ? calculateDrawdownSeries(primaryData)
     : null;
 
@@ -565,7 +579,7 @@ export default function PriceChart({
     if (inPercent) {
       return [formatPercent(value, 2, false), name];
     }
-    if (isSingleTicker) {
+    if (isSingleTicker || !normalized) {
       return [value.toFixed(4), name];
     }
     return [`${value.toFixed(2)}%`, name];
@@ -607,13 +621,18 @@ export default function PriceChart({
             )}
             <h2 className="text-lg font-semibold text-content">
               {isSingleTicker
-                ? `${primaryTicker} ${inPercent ? 'Return' : 'Price'} & Drawdown`
+                ? primaryIsPrice
+                  ? `${primaryTicker} ${inPercent ? 'Return' : 'Price'} & Drawdown`
+                  : primaryTicker
                 : inPercent
                 ? 'Normalized Comparison (% from start)'
-                : 'Normalized Comparison (Base = 100)'}
+                : normalized
+                ? 'Normalized Comparison (Base = 100)'
+                : 'Comparison (values as published)'}
               {isSingleTicker && periodCagr && (
                 <span className="ml-2 text-sm font-semibold text-content">
-                  (Period: {periodCagr.period} | CAGR: {periodCagr.cagr})
+                  (Period: {periodCagr.period}
+                  {periodCagr.cagr && ` | CAGR: ${periodCagr.cagr}`})
                 </span>
               )}
             </h2>
@@ -672,7 +691,9 @@ export default function PriceChart({
           <p className="text-sm text-muted">
             {inPercent
               ? 'All series show cumulative % change from the common start date'
-              : 'All series normalized to 100 at common start date'}
+              : normalized
+              ? 'All series normalized to 100 at common start date'
+              : 'Not normalized: a rate, or a series that reaches zero, can’t be indexed to 100, so every series is shown as published.'}
           </p>
         )}
         {isSingleTicker && inPercent && (

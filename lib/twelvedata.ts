@@ -1,5 +1,5 @@
 import { AssetName, StooqDataPoint } from './types';
-import { fetchWithTimeout } from './http';
+import { fetchWithTimeout, TickerNotFoundError } from './http';
 
 const TD_BASE = 'https://api.twelvedata.com';
 
@@ -58,6 +58,8 @@ export function toTwelveDataSymbol(ticker: string): { symbol: string; params: st
 
 interface TwelveDataResponse {
   status?: string;
+  /** On an error: 400/404 for an unknown or unsupported symbol, 429 for rate limits. */
+  code?: number;
   message?: string;
   values?: Array<{
     datetime: string;
@@ -154,7 +156,9 @@ export async function fetchTwelveData(ticker: string): Promise<StooqDataPoint[]>
   ]);
 
   if (!ts || ts.status === 'error' || !ts.values || ts.values.length === 0) {
-    throw new Error(`Twelve Data: ${ts?.message || 'no data'} for ${ticker} (symbol ${symbol}).`);
+    const notFound = ts?.status === 'error' && (ts.code === 400 || ts.code === 404);
+    const Failure = notFound ? TickerNotFoundError : Error;
+    throw new Failure(`Twelve Data: ${ts?.message || 'no data'} for ${ticker} (symbol ${symbol}).`);
   }
 
   const data: StooqDataPoint[] = [];

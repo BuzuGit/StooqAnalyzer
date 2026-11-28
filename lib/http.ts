@@ -8,6 +8,17 @@
  */
 export const UPSTREAM_TIMEOUT_MS = 8000;
 
+/**
+ * The source answered, and it has no such ticker — a typo or an unlisted
+ * instrument, as opposed to the source being down. The API answers 404 for it.
+ */
+export class TickerNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TickerNotFoundError';
+  }
+}
+
 /** `dispatcher` is a valid undici option (Stooq's proxy) that the DOM type omits. */
 type FetchInit = RequestInit & { dispatcher?: object };
 

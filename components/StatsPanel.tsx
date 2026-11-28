@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Statistics } from '@/lib/types';
+import { Statistics, ValueStatistics } from '@/lib/types';
 import { formatDaysAsPeriod } from '@/lib/statistics';
 
 // Format days into years and months (e.g., "2y", "1y 3m", "1m")
@@ -77,8 +77,40 @@ function formatPercent(num: number, decimals: number = 2): string {
   return `${num >= 0 ? '+' : ''}${num.toFixed(decimals)}%`;
 }
 
-function formatDate(dateStr: string): string {
-  return dateStr;
+/**
+ * A rate or a series that reaches zero: its values and how far they moved. Returns,
+ * drawdowns and volatility divide by the values, so they aren't shown at all.
+ */
+function ValueStats({ stats }: { stats: ValueStatistics }) {
+  const isPercent = stats.scale === 'percent';
+  const value = (v: number) => (isPercent ? `${v.toFixed(2)}%` : v.toFixed(2));
+  const sign = stats.change > 0 ? '+' : '';
+  const change = isPercent
+    ? `${sign}${stats.change.toFixed(2)} pp`
+    : `${sign}${stats.change.toFixed(2)}`;
+
+  return (
+    <>
+      <CollapsibleSection title="VALUES">
+        <StatRow label="Start" value={value(stats.startValue)} note={stats.startDate} />
+        <StatRow label="End" value={value(stats.endValue)} note={stats.endDate} />
+        <StatRow
+          label="Change"
+          value={change}
+          isPositive={stats.change > 0}
+          isNegative={stats.change < 0}
+        />
+        <StatRow label="Average" value={value(stats.average)} />
+        <StatRow label="Highest" value={value(stats.maxValue)} note={stats.maxDate} />
+        <StatRow label="Lowest" value={value(stats.minValue)} note={stats.minDate} />
+      </CollapsibleSection>
+      <p className="px-3 py-2 text-[11px] leading-snug text-subtle">
+        {isPercent
+          ? 'A rate, not a price — so no returns, drawdowns or volatility. Changes are in percentage points (pp).'
+          : 'This series reaches zero or below, so returns, drawdowns and volatility have no meaning for it.'}
+      </p>
+    </>
+  );
 }
 
 export default function StatsPanel({ statistics, isLoading }: StatsPanelProps) {
@@ -119,6 +151,10 @@ export default function StatsPanel({ statistics, isLoading }: StatsPanelProps) {
             <h3 className="font-bold text-lg">{stats.ticker}</h3>
           </div>
 
+          {stats.kind === 'value' ? (
+            <ValueStats stats={stats} />
+          ) : (
+          <>
           {/* RETURNS Section */}
           <CollapsibleSection title="RETURNS">
             <StatRow
@@ -243,6 +279,8 @@ export default function StatsPanel({ statistics, isLoading }: StatsPanelProps) {
               isNegative={stats.sharpeRatio < 0}
             />
           </CollapsibleSection>
+          </>
+          )}
         </div>
       ))}
     </div>

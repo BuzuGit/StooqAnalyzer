@@ -1,6 +1,7 @@
 import {
   StooqDataPoint,
-  Statistics,
+  PriceStatistics,
+  ValueStatistics,
   ChartDataPoint,
   TickerData,
   TrendSignal,
@@ -13,11 +14,87 @@ import {
   PeriodExtreme,
 } from './types';
 import { MONTH_NAMES as MONTH_ABBR } from './format';
+import type { SeriesScale } from './seriesScale';
 
 const RISK_FREE_RATE = 0.02; // 2% annual risk-free rate assumption
 const TRADING_DAYS_PER_YEAR = 252;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function calculateStatistics(ticker: string, data: StooqDataPoint[]): Statistics {
+/**
+ * Observations per year: 252 for exchange-traded daily data, 365 for markets that
+ * trade every day (crypto), 52 / 12 / 4 / 1 for weekly, monthly, quarterly and
+ * annual series. Volatility is annualized with this — scaling a monthly CPI by
+ * √252 overstated its volatility 4.6×, and treating Bitcoin's 365 days as 252
+ * understated it.
+ *
+ * Read off the typical gap between dates rather than by counting points per year,
+ * so a short window (a week, a month) gets the same answer as the full history.
+ */
+export function inferPeriodsPerYear(data: StooqDataPoint[]): number {
+  if (data.length < 2) return TRADING_DAYS_PER_YEAR;
+  const gaps: number[] = [];
+  for (let i = 1; i < data.length; i++) {
+    gaps.push((Date.parse(data[i].date) - Date.parse(data[i - 1].date)) / DAY_MS);
+  }
+  gaps.sort((a, b) => a - b);
+  const median = gaps[Math.floor(gaps.length / 2)];
+  if (median >= 300) return 1;
+  if (median >= 80) return 4;
+  if (median >= 25) return 12;
+  if (median >= 5) return 52;
+
+  // Daily. A market that also trades at weekends has about 2 in 7 of its days there;
+  // a stock exchange has none (or a few stray ones, from a data glitch).
+  let weekend = 0;
+  for (const point of data) {
+    const day = new Date(Date.parse(point.date)).getUTCDay();
+    if (day === 0 || day === 6) weekend++;
+  }
+  return weekend / data.length > 0.15 ? 365 : TRADING_DAYS_PER_YEAR;
+}
+
+/**
+ * Statistics for a series that isn't a price (see lib/seriesScale): where it started
+ * and ended, how far it moved, its average and its extremes. Nothing here divides one
+ * value by another, so a rate that crosses zero is described correctly.
+ */
+export function calculateValueStatistics(
+  ticker: string,
+  data: StooqDataPoint[],
+  scale: Exclude<SeriesScale, 'ratio'>
+): ValueStatistics {
+  if (data.length < 2) {
+    throw new Error('Insufficient data to calculate statistics');
+  }
+  let min = data[0];
+  let max = data[0];
+  let sum = 0;
+  for (const point of data) {
+    if (point.close < min.close) min = point;
+    if (point.close > max.close) max = point;
+    sum += point.close;
+  }
+  const first = data[0];
+  const last = data[data.length - 1];
+  return {
+    kind: 'value',
+    scale,
+    ticker,
+    startDate: first.date,
+    endDate: last.date,
+    totalDays: data.length,
+    startValue: first.close,
+    endValue: last.close,
+    change: last.close - first.close,
+    average: sum / data.length,
+    minValue: min.close,
+    minDate: min.date,
+    maxValue: max.close,
+    maxDate: max.date,
+  };
+}
+
+export function calculateStatistics(ticker: string, data: StooqDataPoint[]): PriceStatistics {
   if (data.length < 2) {
     throw new Error('Insufficient data to calculate statistics');
   }
@@ -66,8 +143,8 @@ export function calculateStatistics(ticker: string, data: StooqDataPoint[]): Sta
   const { profitSessions, lossSessions, avgProfitSession, avgLossSession, dailyReturns } =
     calculateSessionStats(data);
 
-  // Annualized standard deviation
-  const annualizedStd = calculateAnnualizedStd(dailyReturns);
+  // Annualized standard deviation, scaled by how often this series actually reports
+  const annualizedStd = calculateAnnualizedStd(dailyReturns, inferPeriodsPerYear(data));
 
   // Sharpe ratio
   const annualizedReturn = cagr / 100;
@@ -88,6 +165,7 @@ export function calculateStatistics(ticker: string, data: StooqDataPoint[]): Sta
   } = calculatePeriodReturns(data);
 
   return {
+    kind: 'price',
     ticker,
     startDate,
     endDate,
@@ -224,15 +302,15 @@ function calculateSessionStats(data: StooqDataPoint[]): {
   };
 }
 
-function calculateAnnualizedStd(dailyReturns: number[]): number {
-  if (dailyReturns.length < 2) return 0;
+function calculateAnnualizedStd(periodReturns: number[], periodsPerYear: number): number {
+  if (periodReturns.length < 2) return 0;
 
-  const mean = dailyReturns.reduce((a, b) => a + b, 0) / dailyReturns.length;
-  const squaredDiffs = dailyReturns.map(r => Math.pow(r - mean, 2));
-  const variance = squaredDiffs.reduce((a, b) => a + b, 0) / (dailyReturns.length - 1);
-  const dailyStd = Math.sqrt(variance);
+  const mean = periodReturns.reduce((a, b) => a + b, 0) / periodReturns.length;
+  const squaredDiffs = periodReturns.map(r => Math.pow(r - mean, 2));
+  const variance = squaredDiffs.reduce((a, b) => a + b, 0) / (periodReturns.length - 1);
+  const periodStd = Math.sqrt(variance);
 
-  return dailyStd * Math.sqrt(TRADING_DAYS_PER_YEAR);
+  return periodStd * Math.sqrt(periodsPerYear);
 }
 
 function calculatePeriodReturns(data: StooqDataPoint[]): {
@@ -385,8 +463,17 @@ function calculatePeriodReturns(data: StooqDataPoint[]): {
   };
 }
 
-export function normalizeDataForChart(tickersData: TickerData[]): ChartDataPoint[] {
+/**
+ * Merge the series onto one date axis. A comparison of several series is re-based
+ * to 100 at their common start — unless `normalize` is false, for series that can't
+ * be indexed (a rate, or one that reaches zero), which are then shown as published.
+ */
+export function normalizeDataForChart(
+  tickersData: TickerData[],
+  normalize = true
+): ChartDataPoint[] {
   if (tickersData.length === 0) return [];
+  const rebase = normalize && tickersData.length > 1;
 
   // Find the earliest common date across all tickers
   const allDates = new Set<string>();
@@ -443,12 +530,8 @@ export function normalizeDataForChart(tickersData: TickerData[]): ChartDataPoint
       const basePrice = basePrices.get(tickerData.ticker)!;
 
       if (price !== undefined) {
-        // For single ticker, use actual prices; for multiple, normalize to 100
-        if (tickersData.length === 1) {
-          point[tickerData.ticker] = price;
-        } else {
-          point[tickerData.ticker] = (price / basePrice) * 100;
-        }
+        // A single ticker shows actual prices; a comparison is normalized to 100
+        point[tickerData.ticker] = rebase ? (price / basePrice) * 100 : price;
       }
     }
 
@@ -826,6 +909,7 @@ export function calculateReturnsTable(data: StooqDataPoint[]): ReturnsTableData 
 
   // Get unique years sorted
   const years = [...new Set(data.map(d => Number(d.date.slice(0, 4))))].sort((a, b) => a - b);
+  const periodsPerYear = inferPeriodsPerYear(data);
 
   // Calculate ATH counts per year (new all-time highs reached)
   // Sort all data chronologically first
@@ -1017,9 +1101,9 @@ export function calculateReturnsTable(data: StooqDataPoint[]): ReturnsTableData 
         const mean = dailyReturns.reduce((a, b) => a + b, 0) / dailyReturns.length;
         const squaredDiffs = dailyReturns.map(r => Math.pow(r - mean, 2));
         const variance = squaredDiffs.reduce((a, b) => a + b, 0) / (dailyReturns.length - 1);
-        const dailyStd = Math.sqrt(variance);
-        // Annualize: multiply by sqrt(252 trading days)
-        annualStd = dailyStd * Math.sqrt(252) * 100;
+        const periodStd = Math.sqrt(variance);
+        // Annualize by the series' own frequency (252 for stocks, 365 crypto, 12 monthly)
+        annualStd = periodStd * Math.sqrt(periodsPerYear) * 100;
       }
     }
 
@@ -1207,8 +1291,12 @@ function monthGap(fromKey: string, toKey: string): number {
 function pairedReturns(
   seriesA: CorrelationPricePoint[],
   seriesB: CorrelationPricePoint[],
-  frequency: CorrelationFrequency
+  frequency: CorrelationFrequency,
+  /** Per series: measure moves as changes in value rather than % returns (rates). */
+  byDifference: [boolean, boolean] = [false, false]
 ): PairedReturn[] {
+  const move = (prev: number, curr: number, difference: boolean) =>
+    difference ? curr - prev : (curr - prev) / prev;
   const byKeyB = new Map(seriesB.map((p) => [p.key, p]));
   const common = seriesA.filter((p) => byKeyB.has(p.key));
 
@@ -1224,10 +1312,11 @@ function pairedReturns(
     const prevB = byKeyB.get(prev.key)!;
     const currB = byKeyB.get(curr.key)!;
 
-    if (prev.close <= 0 || prevB.close <= 0) continue;
+    // A % return needs a positive base; a change in value doesn't.
+    if ((!byDifference[0] && prev.close <= 0) || (!byDifference[1] && prevB.close <= 0)) continue;
 
-    const retA = (curr.close - prev.close) / prev.close;
-    const retB = (currB.close - prevB.close) / prevB.close;
+    const retA = move(prev.close, curr.close, byDifference[0]);
+    const retB = move(prevB.close, currB.close, byDifference[1]);
 
     // Bad ticks (NaN/Infinity) would poison the whole correlation.
     if (!Number.isFinite(retA) || !Number.isFinite(retB)) continue;
@@ -1307,18 +1396,26 @@ function firstIndexAfter(returns: PairedReturn[], cutoff: string): number {
  */
 export function calculateCorrelations(
   tickersData: TickerData[],
-  frequency: CorrelationFrequency
+  frequency: CorrelationFrequency,
+  /** Scale of each series by ticker; anything but 'ratio' is correlated on changes in value. */
+  scales: Record<string, SeriesScale> = {}
 ): CorrelationPair[] {
   if (tickersData.length < 2) return [];
 
   // Build each asset's series once, not once per pair it appears in.
   const series = tickersData.map((td) => correlationPriceSeries(td.data, frequency));
+  const byDifference = tickersData.map(
+    (td) => (scales[td.ticker] ?? 'ratio') !== 'ratio'
+  );
 
   const pairs: CorrelationPair[] = [];
 
   for (let i = 0; i < tickersData.length; i++) {
     for (let j = i + 1; j < tickersData.length; j++) {
-      const allReturns = pairedReturns(series[i], series[j], frequency);
+      const allReturns = pairedReturns(series[i], series[j], frequency, [
+        byDifference[i],
+        byDifference[j],
+      ]);
       const lastDate = allReturns.length > 0 ? allReturns[allReturns.length - 1].date : null;
 
       const periods = {} as Record<CorrelationPeriodKey, CorrelationCell>;
@@ -1429,13 +1526,15 @@ function calculateTrendFollowingEquity(
   dailyData: StooqDataPoint[],
   monthlySignals: MonthlyDataPoint[],
   riskFreeRate: number,
-  commission: number
+  commission: number,
+  periodsPerYear: number
 ): {
   chartData: TrendFollowingChartPoint[];
   signalDates: { date: string; signal: TrendSignal }[];
 } {
-  // Calculate daily cash return from annual risk-free rate
-  const dailyCashReturn = Math.pow(1 + riskFreeRate, 1 / TRADING_DAYS_PER_YEAR) - 1;
+  // Cash earned per bar out of the market — per trading day for stocks, per calendar
+  // day for crypto, per month for a monthly series — compounding to the annual rate.
+  const dailyCashReturn = Math.pow(1 + riskFreeRate, 1 / periodsPerYear) - 1;
   if (dailyData.length === 0 || monthlySignals.length < 10) {
     return { chartData: [], signalDates: [] };
   }
@@ -1600,7 +1699,8 @@ function calculateTrendFollowingDrawdowns(
 function calculateStrategyStatistics(
   equityCurve: number[],
   dates: string[],
-  riskFreeRate: number
+  riskFreeRate: number,
+  periodsPerYear: number
 ): StrategyStatistics {
   if (equityCurve.length < 2) {
     return {
@@ -1635,8 +1735,8 @@ function calculateStrategyStatistics(
     const mean = dailyReturns.reduce((a, b) => a + b, 0) / dailyReturns.length;
     const squaredDiffs = dailyReturns.map((r) => Math.pow(r - mean, 2));
     const variance = squaredDiffs.reduce((a, b) => a + b, 0) / (dailyReturns.length - 1);
-    const dailyStd = Math.sqrt(variance);
-    annualizedStd = dailyStd * Math.sqrt(TRADING_DAYS_PER_YEAR) * 100;
+    const periodStd = Math.sqrt(variance);
+    annualizedStd = periodStd * Math.sqrt(periodsPerYear) * 100;
   }
 
   // Max drawdown and current drawdown
@@ -1700,7 +1800,14 @@ export function calculateTrendFollowingAnalysis(
   const monthlySignals = calculateMonthlySignals(monthlyPrices);
 
   // Step 3: Build daily equity curves (using filtered data for display range)
-  const { chartData, signalDates } = calculateTrendFollowingEquity(data, monthlySignals, riskFreeRate, commission);
+  const periodsPerYear = inferPeriodsPerYear(warmupData);
+  const { chartData, signalDates } = calculateTrendFollowingEquity(
+    data,
+    monthlySignals,
+    riskFreeRate,
+    commission,
+    periodsPerYear
+  );
 
   if (chartData.length === 0) {
     return null;
@@ -1714,8 +1821,13 @@ export function calculateTrendFollowingAnalysis(
   const trendFollowingEquity = chartData.map((p) => p.trendFollowing);
   const dates = chartData.map((p) => p.date);
 
-  const buyHoldStats = calculateStrategyStatistics(buyHoldEquity, dates, riskFreeRate);
-  const trendFollowingStats = calculateStrategyStatistics(trendFollowingEquity, dates, riskFreeRate);
+  const buyHoldStats = calculateStrategyStatistics(buyHoldEquity, dates, riskFreeRate, periodsPerYear);
+  const trendFollowingStats = calculateStrategyStatistics(
+    trendFollowingEquity,
+    dates,
+    riskFreeRate,
+    periodsPerYear
+  );
 
   // Current signal
   const currentSignal = chartData[chartData.length - 1].signal || 'SELL';
