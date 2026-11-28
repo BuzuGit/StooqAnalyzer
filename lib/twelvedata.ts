@@ -81,7 +81,13 @@ async function tdGet<T>(path: string): Promise<T | null> {
 }
 
 interface TwelveDataSearchResponse {
-  data?: Array<{ symbol?: string; instrument_name?: string; exchange?: string; country?: string }>;
+  data?: Array<{
+    symbol?: string;
+    instrument_name?: string;
+    exchange?: string;
+    country?: string;
+    currency?: string;
+  }>;
 }
 
 /**
@@ -94,7 +100,9 @@ interface TwelveDataSearchResponse {
 export async function twelveDataName(ticker: string): Promise<AssetName> {
   const key = process.env.TWELVEDATA_API_KEY;
   const { symbol, params } = toTwelveDataSymbol(ticker);
-  if (!key) return { symbol };
+  // A pair (BTC/USD, USD/PLN) is priced in its quote currency.
+  const pairQuote = symbol.includes('/') ? symbol.split('/')[1] : undefined;
+  if (!key) return { symbol, ...(pairQuote ? { currency: pairQuote } : {}) };
 
   const json = await tdGet<TwelveDataSearchResponse>(
     `/symbol_search?symbol=${encodeURIComponent(symbol)}&outputsize=30&apikey=${encodeURIComponent(key)}`
@@ -104,7 +112,8 @@ export async function twelveDataName(ticker: string): Promise<AssetName> {
   const pick = exchange
     ? matches.find((m) => m.exchange === exchange)
     : matches.find((m) => m.country === 'United States') ?? matches[0];
-  return { name: pick?.instrument_name, symbol };
+  const currency = pairQuote ?? pick?.currency;
+  return { name: pick?.instrument_name, symbol, ...(currency ? { currency } : {}) };
 }
 
 /**

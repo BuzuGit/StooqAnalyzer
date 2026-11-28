@@ -40,6 +40,8 @@ function doGet(e) {
     // The full name, for the chart heading, in a cell clear of the history that
     // spills from A1. Some symbols have none (#N/A), which reads as no name.
     sheet.getRange('H1').setFormula('=IFERROR(GOOGLEFINANCE("' + ticker + '","name"),"")');
+    // Its quote currency ("USD", "GBX" for London pence), so the app can re-price it in PLN.
+    sheet.getRange('I1').setFormula('=IFERROR(GOOGLEFINANCE("' + ticker + '","currency"),"")');
     SpreadsheetApp.flush();
 
     // GOOGLEFINANCE may need a moment to populate the range.
@@ -54,6 +56,7 @@ function doGet(e) {
     }
 
     var name = String(sheet.getRange('H1').getValue() || '').trim();
+    var currency = String(sheet.getRange('I1').getValue() || '').trim();
     var tz = ss.getSpreadsheetTimeZone();
     var rows = [];
     for (var i = 1; i < values.length; i++) {
@@ -68,7 +71,7 @@ function doGet(e) {
         volume: values[i][5]
       });
     }
-    return out({ ticker: ticker, name: name, rows: rows });
+    return out({ ticker: ticker, name: name, currency: currency, rows: rows });
   } catch (err) {
     return out({ error: String(err) });
   } finally {

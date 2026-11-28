@@ -53,10 +53,36 @@ export function toGoogleSymbol(ticker: string): string {
   return t;
 }
 
+/**
+ * Exchanges whose listings are all priced in one currency. London is missing on
+ * purpose: it quotes some lines in pence, some in pounds and many ETFs in dollars.
+ */
+const EXCHANGE_CURRENCY: Record<string, string> = {
+  WSE: 'PLN',
+  NYSE: 'USD', NASDAQ: 'USD', NYSEARCA: 'USD', NYSEAMERICAN: 'USD', NYSEMKT: 'USD', BATS: 'USD',
+  ETR: 'EUR', FRA: 'EUR', EPA: 'EUR', AMS: 'EUR', BIT: 'EUR', BME: 'EUR', EBR: 'EUR', ELI: 'EUR',
+  VIE: 'EUR', HEL: 'EUR',
+  SWX: 'CHF', TSE: 'CAD', TYO: 'JPY', HKG: 'HKD', ASX: 'AUD',
+};
+
+/**
+ * The quote currency of a Google symbol when its form gives it away: a pair's quote
+ * currency (CURRENCY:USDPLN → PLN), or a single-currency exchange (WSE: → PLN).
+ * Undefined otherwise — a bare ticker or a London listing could be in anything.
+ */
+export function googleCurrency(symbol: string): string | undefined {
+  const pair = /^CURRENCY:[A-Z0-9]{3,6}?([A-Z]{3})$/.exec(symbol);
+  if (pair) return pair[1];
+  const exchange = symbol.includes(':') ? symbol.split(':')[0] : '';
+  return EXCHANGE_CURRENCY[exchange];
+}
+
 interface GoogleFinanceResponse {
   error?: string;
   /** GOOGLEFINANCE(ticker, "name"); only sent by the script from November 2026 on. */
   name?: string;
+  /** GOOGLEFINANCE(ticker, "currency"), e.g. "USD" or "GBX"; sent by the script once redeployed. */
+  currency?: string;
   rows?: Array<{
     date: string;
     open: number | string;
@@ -131,5 +157,6 @@ export async function fetchGoogleFinance(ticker: string): Promise<Series> {
   // Google has no name for a currency pair, so one is built from its codes.
   const pair = /^CURRENCY:([A-Z]{3})([A-Z]{3})$/.exec(symbol);
   const name = pair ? currencyPairName(pair[1], pair[2]) : json.name?.trim() || undefined;
-  return { data, name, symbol };
+  const currency = json.currency?.trim() || googleCurrency(symbol);
+  return { data, name, symbol, ...(currency ? { currency } : {}) };
 }

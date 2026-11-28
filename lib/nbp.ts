@@ -1,6 +1,7 @@
 import { AssetName, StooqDataPoint } from './types';
 import { fetchWithTimeout } from './http';
 import { currencyPairName } from './format';
+import { NBP_SERIES_CODES } from './currencies';
 
 const NBP_BASE = 'https://api.nbp.pl/api';
 
@@ -25,16 +26,12 @@ const GOLD_START = '2013-01-02';
 const MAX_PARALLEL_CHUNKS = 6;
 
 /**
- * Currency codes quoted in NBP table A. Hardcoded so a typo fails immediately
- * instead of firing ~25 chunk requests that all 404. XAU is not a table A
- * currency — it's the separate gold fixing, priced per gram — but it behaves
- * like one here: a daily PLN value, which is all the cross-rate maths needs.
+ * Currency codes quoted in NBP table A (lib/currencies). Hardcoded so a typo fails
+ * immediately instead of firing ~25 chunk requests that all 404. XAU is not a table
+ * A currency — it's the separate gold fixing, priced per gram — but it behaves like
+ * one here: a daily PLN value, which is all the cross-rate maths needs.
  */
-const SERIES_CODES = new Set([
-  'THB', 'USD', 'AUD', 'HKD', 'CAD', 'NZD', 'SGD', 'EUR', 'HUF', 'CHF', 'GBP',
-  'UAH', 'JPY', 'CZK', 'DKK', 'ISK', 'NOK', 'SEK', 'RON', 'TRY', 'ILS', 'CLP',
-  'PHP', 'MXN', 'ZAR', 'BRL', 'MYR', 'IDR', 'INR', 'KRW', 'CNY', 'XDR', 'XAU',
-]);
+const SERIES_CODES = NBP_SERIES_CODES;
 
 /** Raised when a ticker isn't something NBP publishes. */
 export class NbpTickerError extends Error {
@@ -102,7 +99,8 @@ export function nbpName(ticker: string): AssetName {
   const name = currencyPairName(base, quote)
     .replace(/^Gold /, 'Gold (1 g) ')
     .replace(/ Gold$/, ' Gold (1 g)');
-  return { name, symbol: base + quote };
+  // A pair is priced in its quote currency: EURUSD in dollars, USDPLN in złoty.
+  return { name, symbol: base + quote, currency: quote };
 }
 
 /** Today in Warsaw — NBP's own calendar, and it rejects an end date in the future. */

@@ -20,6 +20,12 @@ export interface AssetName {
    * rate, a bond yield. Absent for prices and index levels. See lib/seriesScale.
    */
   kind?: 'rate';
+  /**
+   * Currency the prices are quoted in, as the source reports it — including minor
+   * units such as Yahoo's "GBp" (London pence) or "ZAc". Absent when the source
+   * doesn't say, or for data that isn't a price (CPI, a yield). See lib/fx.
+   */
+  currency?: string;
 }
 
 /** A downloaded history plus its name. */
@@ -109,6 +115,15 @@ export interface ValueStatistics {
   endValue: number;
   /** endValue − startValue. */
   change: number;
+  /**
+   * Trailing changes, like the price panel's trailing returns: the latest value
+   * minus the last one of the prior year, or the one 1/3/5 years earlier. Null
+   * where the window doesn't reach that far back.
+   */
+  ytdChange: number | null;
+  oneYearChange: number | null;
+  threeYearChange: number | null;
+  fiveYearChange: number | null;
   average: number;
   minValue: number;
   minDate: string;

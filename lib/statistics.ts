@@ -76,6 +76,22 @@ export function calculateValueStatistics(
   }
   const first = data[0];
   const last = data[data.length - 1];
+
+  // The value in force on a date: the latest observation on or before it. Null when
+  // the series starts after it, so a window too short for "5Y" shows no 5Y figure.
+  const valueOn = (date: string): number | null => {
+    for (let i = data.length - 1; i >= 0; i--) {
+      if (data[i].date <= date) return data[i].close;
+    }
+    return null;
+  };
+  const changeSince = (date: string): number | null => {
+    const then = valueOn(date);
+    return then === null ? null : last.close - then;
+  };
+  const endYear = Number(last.date.slice(0, 4));
+  const sameDayYearsAgo = (years: number) => `${endYear - years}${last.date.slice(4)}`;
+
   return {
     kind: 'value',
     scale,
@@ -86,6 +102,11 @@ export function calculateValueStatistics(
     startValue: first.close,
     endValue: last.close,
     change: last.close - first.close,
+    // YTD runs from the last value of the prior year, matching the price panel.
+    ytdChange: changeSince(`${endYear - 1}-12-31`),
+    oneYearChange: changeSince(sameDayYearsAgo(1)),
+    threeYearChange: changeSince(sameDayYearsAgo(3)),
+    fiveYearChange: changeSince(sameDayYearsAgo(5)),
     average: sum / data.length,
     minValue: min.close,
     minDate: min.date,
@@ -1145,6 +1166,54 @@ export function calculateReturnsTable(data: StooqDataPoint[]): ReturnsTableData 
   }
 
   return { years: result };
+}
+
+// ============================================
+// CHANGES TABLE (rates)
+// ============================================
+
+/** A change between two month-ends — or, for a year, prior December to its last month. */
+export interface ChangeCell {
+  /** to − from: percentage points for a rate. */
+  change: number;
+  from: number;
+  to: number;
+  fromDate: string | null;
+  toDate: string | null;
+}
+
+export interface ChangesYear {
+  year: number;
+  /** 12 months, index 0 = Jan; null where the month or the one before it has no data. */
+  monthly: (ChangeCell | null)[];
+  annual: ChangeCell | null;
+}
+
+function changeCell(detail: ReturnCalcDetail): ChangeCell | null {
+  if (detail.startPrice === null || detail.endPrice === null) return null;
+  return {
+    change: detail.endPrice - detail.startPrice,
+    from: detail.startPrice,
+    to: detail.endPrice,
+    fromDate: detail.startDate,
+    toDate: detail.endDate,
+  };
+}
+
+/**
+ * The rate counterpart of the monthly returns table: how far the value moved each
+ * month and each year, as a difference (percentage points for a rate) rather than a
+ * % of itself — 4% → 5% is +1 pp, where a "return" would claim +25%.
+ *
+ * Built on the same month-end boundaries as the returns table, so a rate and a price
+ * loaded side by side are measured over identical periods.
+ */
+export function calculateChangesTable(years: YearlyData[]): ChangesYear[] {
+  return years.map((y) => ({
+    year: y.year,
+    monthly: y.monthlyDetails.map(changeCell),
+    annual: changeCell(y.annualDetail),
+  }));
 }
 
 // ============================================

@@ -47,22 +47,26 @@ export async function fredName(ticker: string): Promise<AssetName> {
       'FRED'
     );
     if (!res.ok) return { symbol: id };
-    const html = await res.text();
-    const title = /<title>([^<]*)<\/title>/i.exec(html)?.[1] ?? '';
-    // e.g. <span class="series-meta-value-units">Percent</span>
-    const units = /series-meta-value-units">\s*([^<]+)</i.exec(html)?.[1]?.trim() ?? '';
-    const isRate = /^(percent|basis points)/i.test(units);
-    const name = title
-      .replace(/&amp;/g, '&')
-      .replace(/&#0*39;|&apos;/g, "'")
-      .replace(/&quot;/g, '"')
-      .replace(/\s*\|\s*FRED\b.*$/i, '')
-      .replace(new RegExp(`\\s*\\(${id}\\)$`), '')
-      .trim();
-    return { name: name || undefined, symbol: id, ...(isRate ? { kind: 'rate' as const } : {}) };
+    return parseFredSeriesPage(await res.text(), id);
   } catch {
     return {};
   }
+}
+
+/** Name and rate flag from a series page's HTML (split out so it can be tested offline). */
+export function parseFredSeriesPage(html: string, id: string): AssetName {
+  const title = /<title>([^<]*)<\/title>/i.exec(html)?.[1] ?? '';
+  // e.g. <span class="series-meta-value-units">Percent</span>
+  const units = /series-meta-value-units">\s*([^<]+)</i.exec(html)?.[1]?.trim() ?? '';
+  const isRate = /^(percent|basis points)/i.test(units);
+  const name = title
+    .replace(/&amp;/g, '&')
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s*\|\s*FRED\b.*$/i, '')
+    .replace(new RegExp(`\\s*\\(${id}\\)$`), '')
+    .trim();
+  return { name: name || undefined, symbol: id, ...(isRate ? { kind: 'rate' as const } : {}) };
 }
 
 /**

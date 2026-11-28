@@ -39,8 +39,10 @@ import DateAxisTick, { computeEvenTicks } from './DateAxisTick';
  *  'price'    — the price level
  *  'percent'  — cumulative % change from the first date in view
  *  'drawdown' — price plus its high water mark, with the underwater stretches shaded
+ *  'change'   — for rates: the difference from the first date in view, in percentage
+ *               points — what '% Return' is for a price
  */
-export type ChartView = 'price' | 'percent' | 'drawdown';
+export type ChartView = 'price' | 'percent' | 'drawdown' | 'change';
 
 interface PriceChartProps {
   data: ChartDataPoint[];
@@ -50,6 +52,8 @@ interface PriceChartProps {
   view?: ChartView;
   /** Logarithmic Y axis, so equal distances mean equal percentage moves. */
   logScale?: boolean;
+  /** Per ticker, what its prices are in ("USD", "USD → PLN (NBP)"), shown by its name. */
+  currencyLabels?: Record<string, string>;
 }
 
 /** Borrowed from PortfolioBacktester's palette so the two apps' drawdown charts match. */
@@ -184,8 +188,10 @@ export default function PriceChart({
   rawTickersData,
   view = 'price',
   logScale = false,
+  currencyLabels,
 }: PriceChartProps) {
   const percentMode = view === 'percent';
+  const changeMode = view === 'change';
   const [show50SMA, setShow50SMA] = useState(false);
   const [show200SMA, setShow200SMA] = useState(false);
   const [distanceSMAPeriod, setDistanceSMAPeriod] = useState<50 | 200>(200);
@@ -240,6 +246,17 @@ export default function PriceChart({
   );
   const primaryIsPrice = priceTickers.has(primaryTicker);
   const normalized = !isSingleTicker && tickers.every((t) => priceTickers.has(t));
+  // Every series on screen is a rate in %: values read "4.85%", changes "+0.50 pp".
+  const allPercentRates = useMemo(
+    () =>
+      tickers.length > 0 &&
+      tickers.every((t) => {
+        const td = rawTickersData.find((r) => r.ticker === t);
+        return td !== undefined && seriesScale(td) === 'percent';
+      }),
+    [tickers, rawTickersData]
+  );
+  const changeUnit = allPercentRates ? ' pp' : '';
 
   // Calculate SMA from full history, then merge into filtered chart data
   const chartDataWithSMA = useMemo(() => {
@@ -285,25 +302,36 @@ export default function PriceChart({
 
   const inPercent = percentMode && primaryBase !== undefined;
 
+  // Change mode measures from the window's first value whatever its sign — a rate
+  // at -0.5% has a perfectly good change from there.
+  const primaryStart = useMemo(() => {
+    const point = data.find((d) => typeof d[primaryTicker] === 'number');
+    return point ? (point[primaryTicker] as number) : undefined;
+  }, [data, primaryTicker]);
+  const inChange = changeMode && primaryStart !== undefined;
+
   /** Price level -> cumulative % change from the window's first value. */
   const toPercent = useCallback(
     (value: number, base: number) => (value / base) * 100 - 100,
     []
   );
 
-  // Re-base every series onto percent change. Applied after the SMA merge so the
-  // moving averages are converted with the *price* base they overlay, keeping
-  // their true position relative to the price line rather than being re-based
-  // onto their own first value.
+  // Re-base every series onto percent change (or, in change mode, the difference
+  // from its first value). Applied after the SMA merge so the moving averages are
+  // converted with the *price* base they overlay, keeping their true position
+  // relative to the price line rather than being re-based onto their own first value.
   const displayData = useMemo(() => {
-    if (!inPercent) return chartDataWithSMA;
+    if (!inPercent && !inChange) return chartDataWithSMA;
+    const rebase = (value: number, base: number) =>
+      inChange ? value - base : toPercent(value, base);
 
     const bases = new Map<string, number>();
     for (const ticker of tickers) {
       const point = chartDataWithSMA.find((d) => typeof d[ticker] === 'number');
       const value = point ? (point[ticker] as number) : undefined;
-      if (value !== undefined && value > 0) bases.set(ticker, value);
+      if (value !== undefined && (inChange || value > 0)) bases.set(ticker, value);
     }
+    const smaBase = inChange ? primaryStart : primaryBase;
 
     return chartDataWithSMA.map((point) => {
       const out: ChartDataPoint = { date: point.date };
@@ -311,18 +339,18 @@ export default function PriceChart({
         const value = point[ticker];
         const base = bases.get(ticker);
         if (typeof value === 'number' && base !== undefined) {
-          out[ticker] = toPercent(value, base);
+          out[ticker] = rebase(value, base);
         }
       }
       for (const smaKey of ['sma50', 'sma200'] as const) {
         const value = (point as Record<string, unknown>)[smaKey];
-        if (typeof value === 'number' && primaryBase !== undefined) {
-          out[smaKey] = toPercent(value, primaryBase);
+        if (typeof value === 'number' && smaBase !== undefined) {
+          out[smaKey] = rebase(value, smaBase);
         }
       }
       return out;
     });
-  }, [chartDataWithSMA, inPercent, tickers, primaryBase, toPercent]);
+  }, [chartDataWithSMA, inPercent, inChange, tickers, primaryBase, primaryStart, toPercent]);
 
   // --- Drawdown ("underwater") view ---
   // Only meaningful for a single asset: the normalized multi-asset chart has no one
@@ -369,7 +397,7 @@ export default function PriceChart({
   // alone, which would clip everything below it. Percent series routinely cross zero,
   // so log is refused here rather than trusting every caller to remember.
   const logAxis = useMemo(() => {
-    if (!logScale || inPercent) return null;
+    if (!logScale || inPercent || inChange) return null;
     const rows = drawdownData ?? displayData;
     const keys = [...tickers, 'sma50', 'sma200', 'hwm'];
     const values: number[] = [];
@@ -380,17 +408,22 @@ export default function PriceChart({
       }
     }
     return niceLogAxisScale(values);
-  }, [logScale, inPercent, drawdownData, displayData, tickers]);
+  }, [logScale, inPercent, inChange, drawdownData, displayData, tickers]);
 
   // Full names above the title: "iShares Edge MSCI World … (IWMO.L)". A lone asset
   // the source gave no name for shows nothing, since the title already says its
   // ticker; in a comparison it's listed by ticker, so every line keeps a row.
   const assetLines = tickersData
-    .map((td, index) => ({
-      ticker: td.ticker,
-      color: colorFor(index),
-      label: td.name ? (td.symbol ? `${td.name} (${td.symbol})` : td.name) : isSingleTicker ? '' : td.ticker,
-    }))
+    .map((td, index) => {
+      const name = td.name ? (td.symbol ? `${td.name} (${td.symbol})` : td.name) : isSingleTicker ? '' : td.ticker;
+      // The currency rides along with the name — or stands alone if there's no name.
+      const currency = currencyLabels?.[td.ticker];
+      return {
+        ticker: td.ticker,
+        color: colorFor(index),
+        label: currency ? (name ? `${name} · ${currency}` : `${td.ticker} · ${currency}`) : name,
+      };
+    })
     .filter((line) => line.label);
 
   // Calculate SMA distance data for the distance chart
@@ -531,18 +564,36 @@ export default function PriceChart({
     return `${sign}${value.toFixed(decimals)}%`;
   };
 
+  /** A move in change mode: "+0.50 pp" for rates, a plain signed number otherwise. */
+  const formatChange = (value: number, decimals = 2) =>
+    `${value > 0 ? '+' : ''}${value.toFixed(decimals)}${changeUnit}`;
+
   /** Re-express a price-unit value (marker, bubble, reference line) for the current mode. */
   const toDisplayValue = (price: number) =>
-    inPercent && primaryBase !== undefined ? toPercent(price, primaryBase) : price;
+    inPercent && primaryBase !== undefined
+      ? toPercent(price, primaryBase)
+      : inChange && primaryStart !== undefined
+      ? price - primaryStart
+      : price;
 
-  /** Label for a value already in display units. */
+  /** Label for a value already in display units. A rate's own value reads "4.85%". */
   const formatDisplay = (value: number) =>
-    inPercent ? formatPercent(value) : formatPrice(value);
+    inPercent
+      ? formatPercent(value)
+      : inChange
+      ? formatChange(value)
+      : `${formatPrice(value)}${allPercentRates ? '%' : ''}`;
 
   // Format large numbers for Y axis
   const formatYAxis = (value: number) => {
     if (inPercent) {
       return formatPercent(value, 0);
+    }
+    if (inChange) {
+      return formatChange(value, 1);
+    }
+    if (allPercentRates && !logAxis) {
+      return `${value.toFixed(2)}%`;
     }
     // Log gridlines are 1-2-5 round numbers (0.5, 1, 2, 5, 20, 500…). Fixed decimals
     // would render those as "20.00"; show each at its own natural precision instead.
@@ -572,15 +623,19 @@ export default function PriceChart({
       return [`${gap.toFixed(2)}% below peak`, 'Drawdown'];
     }
     if (name === 'hwm') return [formatPrice(value), 'High water mark'];
-    if (name === 'sma50')
-      return [inPercent ? formatPercent(value, 2, false) : value.toFixed(4), '50 SMA'];
-    if (name === 'sma200')
-      return [inPercent ? formatPercent(value, 2, false) : value.toFixed(4), '200 SMA'];
-    if (inPercent) {
-      return [formatPercent(value, 2, false), name];
-    }
-    if (isSingleTicker || !normalized) {
-      return [value.toFixed(4), name];
+    // One formatter for every series value in the current mode.
+    const asValue = (v: number) =>
+      inPercent
+        ? formatPercent(v, 2, false)
+        : inChange
+        ? formatChange(v)
+        : allPercentRates
+        ? `${v.toFixed(2)}%`
+        : v.toFixed(4);
+    if (name === 'sma50') return [asValue(value), '50 SMA'];
+    if (name === 'sma200') return [asValue(value), '200 SMA'];
+    if (inPercent || inChange || isSingleTicker || !normalized) {
+      return [asValue(value), name];
     }
     return [`${value.toFixed(2)}%`, name];
   };
@@ -623,9 +678,13 @@ export default function PriceChart({
               {isSingleTicker
                 ? primaryIsPrice
                   ? `${primaryTicker} ${inPercent ? 'Return' : 'Price'} & Drawdown`
+                  : inChange
+                  ? `${primaryTicker} Change${allPercentRates ? ' (pp)' : ''}`
                   : primaryTicker
                 : inPercent
                 ? 'Normalized Comparison (% from start)'
+                : inChange
+                ? `Comparison (change from start${allPercentRates ? ', pp' : ''})`
                 : normalized
                 ? 'Normalized Comparison (Base = 100)'
                 : 'Comparison (values as published)'}
@@ -691,6 +750,8 @@ export default function PriceChart({
           <p className="text-sm text-muted">
             {inPercent
               ? 'All series show cumulative % change from the common start date'
+              : inChange
+              ? `Each series shows how far it has moved since the common start date${allPercentRates ? ', in percentage points' : ''}`
               : normalized
               ? 'All series normalized to 100 at common start date'
               : 'Not normalized: a rate, or a series that reaches zero, can’t be indexed to 100, so every series is shown as published.'}
@@ -698,6 +759,12 @@ export default function PriceChart({
         )}
         {isSingleTicker && inPercent && (
           <p className="text-sm text-muted">Cumulative % change from the first date in view</p>
+        )}
+        {isSingleTicker && inChange && (
+          <p className="text-sm text-muted">
+            How far the value has moved since the first date in view
+            {allPercentRates ? ', in percentage points (4% → 5% is +1 pp)' : ''}
+          </p>
         )}
         {drawdownView && (
           <p className="text-sm text-muted">
@@ -896,8 +963,8 @@ export default function PriceChart({
               />
             )}
 
-            {/* Zero line — the break-even level once the series is re-based to % */}
-            {inPercent && (
+            {/* Zero line — the break-even level once the series is re-based to % or a change */}
+            {(inPercent || inChange) && (
               <ReferenceLine y={0} stroke={ct.seriesPrimary} strokeWidth={1} strokeOpacity={0.5} />
             )}
 

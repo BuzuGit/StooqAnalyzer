@@ -15,6 +15,7 @@ import { fetchGusData, gusName, GusSeriesError } from '@/lib/gus';
 import { ApiResponse, AssetName, Series, TickerData, StooqDataPoint } from '@/lib/types';
 import { UNAVAILABLE_SOURCES } from '@/lib/sources';
 import { TickerNotFoundError } from '@/lib/http';
+import { compactPoints } from '@/lib/seriesPayload';
 
 type DataSource = 'stooq' | 'yahoo' | 'twelvedata' | 'google' | 'nbp' | 'fred' | 'gus';
 
@@ -48,31 +49,6 @@ function cachedSeries(
     const value = await load(ticker);
     return { value, ttlMs: value.data.length > 0 ? FRESH_SECONDS * 1000 : 0 };
   });
-}
-
-/** Seven significant digits: what a price actually carries. */
-function roundPrice(value: number): number {
-  return Number(value.toPrecision(7));
-}
-
-/**
- * The series as sent to the browser, with prices cut to 7 significant digits. Yahoo
- * stores prices as 32-bit floats, so 93.46 arrives as 93.45999908447266 — digits
- * that are noise, and that made a long history ~40% bigger than it needs to be
- * (AAPL since 1980: 2.0 MB → 1.4 MB). Vercel refuses a function response over
- * 4.5 MB, so the size matters. Seven digits is exactly a 32-bit float's precision;
- * every price still reads as published (93.46, 6032.38, 0.027855).
- */
-function compactPoints(points: StooqDataPoint[]): StooqDataPoint[] {
-  return points.map((p) => ({
-    date: p.date,
-    open: roundPrice(p.open),
-    high: roundPrice(p.high),
-    low: roundPrice(p.low),
-    close: roundPrice(p.close),
-    volume: p.volume,
-    ...(p.adjClose != null ? { adjClose: roundPrice(p.adjClose) } : {}),
-  }));
 }
 
 /**
@@ -209,7 +185,7 @@ export async function GET(request: NextRequest) {
 
     const results: TickerData[] = [];
     for (let i = 0; i < tickers.length; i++) {
-      const { data, name, symbol, kind } = datasets[i];
+      const { data, name, symbol, kind, currency } = datasets[i];
       if (data.length === 0) {
         return NextResponse.json<ApiResponse>(
           { success: false, error: `Invalid ticker or no data: ${tickers[i]}` },
@@ -222,6 +198,7 @@ export async function GET(request: NextRequest) {
         name,
         symbol,
         ...(kind ? { kind } : {}),
+        ...(currency ? { currency } : {}),
       });
     }
 

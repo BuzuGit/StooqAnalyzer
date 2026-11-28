@@ -164,6 +164,8 @@ interface YahooChartMeta {
   exchangeTimezoneName?: string;
   /** The exchange's offset from UTC today, in seconds. */
   gmtoffset?: number;
+  /** Quote currency: "USD", "PLN" — or a minor unit like "GBp" (London pence). */
+  currency?: string;
 }
 
 /**
@@ -176,7 +178,7 @@ interface YahooChartMeta {
  * The zone name follows each date's own daylight saving; the bare offset (today's)
  * is only a fallback for a response without one.
  */
-function exchangeDate(meta: YahooChartMeta | undefined): (timestamp: number) => string {
+export function exchangeDate(meta: YahooChartMeta | undefined): (timestamp: number) => string {
   const zone = meta?.exchangeTimezoneName;
   if (zone) {
     try {
@@ -300,7 +302,13 @@ async function fetchYahooSymbol(
   // (today's live bar beside its close) keep the later one, so every date is unique.
   data.sort((a, b) => a.date.localeCompare(b.date));
   const unique = data.filter((point, i) => i + 1 === data.length || data[i + 1].date !== point.date);
-  return { data: unique, name: yahooName(result.meta), symbol: result.meta?.symbol || symbol };
+  const currency = result.meta?.currency?.trim();
+  return {
+    data: unique,
+    name: yahooName(result.meta),
+    symbol: result.meta?.symbol || symbol,
+    ...(currency ? { currency } : {}),
+  };
 }
 
 /**
