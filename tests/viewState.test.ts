@@ -15,6 +15,7 @@ describe('shareable view links', () => {
       focus: 'KGH.WA',
       currency: 'PLN',
       fx: 'yahoo',
+      real: true,
     };
     const query = viewToQuery(view);
     assert.ok(query.startsWith('tickers=WSE:WIG20,KGH.WA&source=google'), 'commas and colons stay readable');
@@ -29,7 +30,7 @@ describe('shareable view links', () => {
   });
 
   it('drops anything it doesn’t recognise instead of trusting the address bar', () => {
-    const view = viewFromQuery('tickers=AAPL&source=nasdaq&view=bogus&from=yesterday&ccy=EUR&fx=ecb');
+    const view = viewFromQuery('tickers=AAPL&source=nasdaq&view=bogus&from=yesterday&ccy=EUR&fx=ecb&real=yes');
     assert.deepEqual(view, {
       tickers: ['AAPL'],
       source: 'yahoo',
@@ -41,6 +42,7 @@ describe('shareable view links', () => {
       focus: undefined,
       currency: undefined,
       fx: undefined,
+      real: undefined,
     });
     assert.equal(viewFromQuery('source=yahoo'), null, 'no tickers, no view');
   });

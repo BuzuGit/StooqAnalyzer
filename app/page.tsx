@@ -15,6 +15,7 @@ import ReturnsTable from '@/components/ReturnsTable';
 import MonthEndPriceTable from '@/components/MonthEndPriceTable';
 import ChangesTable from '@/components/ChangesTable';
 import MobileSection from '@/components/MobileSection';
+import SummaryCard from '@/components/SummaryCard';
 import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import CorrelationTable from '@/components/CorrelationTable';
 import { TickerData, ChartDataPoint, Statistics, ApiResponse } from '@/lib/types';
@@ -42,6 +43,12 @@ import {
   fxSourceFor,
   normalizeCurrency,
 } from '@/lib/fx';
+import {
+  DeflationStatus,
+  cpiMonthLabel,
+  deflateTickers,
+  deflatorsNeeded,
+} from '@/lib/inflation';
 
 /** Only prices have a currency to convert; a rate or an index of CPI doesn't. */
 const isPriceSeries = (td: TickerData) => seriesScale(td) === 'ratio';
@@ -274,11 +281,116 @@ export default function Home() {
     return notes;
   }, [rawTickersData, conversion, fxProvider]);
 
+  // --- Real (inflation-adjusted) prices (lib/inflation) ---
+  // Applied after the currency step, so a US stock shown in PLN is deflated by
+  // Polish CPI — what it was worth to a złoty investor, after złoty inflation.
+  const [realReturns, setRealReturns] = useState(false);
+  const [cpiSeries, setCpiSeries] = useState<Record<string, { date: string; close: number }[]>>({});
+  const [cpiFailures, setCpiFailures] = useState<Record<string, string>>({});
+  const cpiInFlight = useRef(new Set<string>());
+
+  const deflatorsToLoad = useMemo(
+    () => (realReturns ? deflatorsNeeded(currencyTickersData, isPriceSeries) : []),
+    [realReturns, currencyTickersData]
+  );
+
+  // Fetch each CPI the assets need, through the same API as any other series.
+  useEffect(() => {
+    const missing = deflatorsToLoad.filter(
+      (d) => !(d.currency in cpiSeries) && !(d.currency in cpiFailures) && !cpiInFlight.current.has(d.currency)
+    );
+    if (missing.length === 0) return;
+    for (const d of missing) cpiInFlight.current.add(d.currency);
+    void mapWithLimit(missing, 1, async (deflator) => {
+      let failure: string | null = null;
+      try {
+        const params = new URLSearchParams({ tickers: deflator.ticker, source: deflator.source });
+        const result = await readApiResponse(await fetch(`/api/stooq?${params.toString()}`));
+        const series = result.success ? result.data?.[0]?.data : undefined;
+        if (series && series.length > 0) {
+          setCpiSeries((prev) => ({
+            ...prev,
+            [deflator.currency]: series.map((p) => ({ date: p.date, close: p.close })),
+          }));
+        } else {
+          failure = result.error || 'no CPI returned';
+        }
+      } catch {
+        failure = 'network error';
+      }
+      if (failure !== null) {
+        const reason = failure;
+        setCpiFailures((prev) => ({ ...prev, [deflator.currency]: reason }));
+      }
+      cpiInFlight.current.delete(deflator.currency);
+    });
+  }, [deflatorsToLoad, cpiSeries, cpiFailures]);
+
+  const { realTickersData, deflation } = useMemo(() => {
+    if (!realReturns) {
+      return { realTickersData: currencyTickersData, deflation: {} as Record<string, DeflationStatus> };
+    }
+    const result = deflateTickers(currencyTickersData, cpiSeries, cpiFailures, isPriceSeries);
+    return { realTickersData: result.data, deflation: result.status };
+  }, [realReturns, currencyTickersData, cpiSeries, cpiFailures]);
+
+  // What each asset's prices are in, as shown by its name and in the Excel sheet:
+  // "USD → PLN (NBP rates) · real, Oct 2026 prices".
+  const valueLabels = useMemo(() => {
+    const labels: Record<string, string> = { ...currencyLabels };
+    for (const [ticker, status] of Object.entries(deflation)) {
+      if (status.kind !== 'deflated') continue;
+      const suffix = `real, ${cpiMonthLabel(status.cpiThrough)} prices`;
+      labels[ticker] = labels[ticker] ? `${labels[ticker]} · ${suffix}` : suffix;
+    }
+    return labels;
+  }, [currencyLabels, deflation]);
+
+  const realNotes = useMemo(() => {
+    const notes: string[] = [];
+    const waiting = new Set<string>();
+    const deflators = new Map<string, { label: string; through: string }>();
+    let heldAfter: string | null = null;
+    for (const td of currencyTickersData) {
+      const status = deflation[td.ticker];
+      if (!status) continue;
+      if (status.kind === 'waiting') waiting.add(status.deflator.label);
+      if (status.kind === 'failed') {
+        notes.push(`${td.ticker}: ${status.deflator.label} couldn't be loaded (${status.error}) — shown in nominal terms.`);
+      }
+      if (status.kind === 'no-deflator') {
+        notes.push(
+          status.currency
+            ? `${td.ticker} is priced in ${status.currency}; real returns are available for PLN and USD — switch Currency to PLN to see it in real złoty.`
+            : `${td.ticker}: the source doesn't say which currency it's priced in, so it can't be adjusted for inflation.`
+        );
+      }
+      if (status.kind === 'deflated') {
+        deflators.set(status.deflator.currency, { label: status.deflator.label, through: status.cpiThrough });
+        if (status.firstDate && td.data[0] && status.firstDate > td.data[0].date) {
+          notes.push(`${td.ticker} starts on ${status.firstDate} in real terms — ${status.deflator.label} begins there.`);
+        }
+        if (status.heldAfter) heldAfter = cpiMonthLabel(status.cpiThrough);
+      }
+    }
+    for (const { label, through } of deflators.values()) {
+      notes.unshift(`Real prices: deflated by ${label}, in ${cpiMonthLabel(through)} money.`);
+    }
+    if (heldAfter) {
+      notes.push(`The latest CPI is for ${heldAfter}; prices after it use that level until the next release.`);
+    }
+    if (waiting.size > 0) notes.unshift(`Loading ${[...waiting].join(', ')}…`);
+    return notes;
+  }, [currencyTickersData, deflation]);
+
+  // Real returns apply to prices only.
+  const hasPrices = useMemo(() => rawTickersData.some(isPriceSeries), [rawTickersData]);
+
   // Re-express the data on the chosen price basis (close vs adjusted close)
   // before any filtering/analysis, so charts and statistics stay consistent.
   const basisTickersData = useMemo<TickerData[]>(
-    () => tickersWithBasis(currencyTickersData, priceBasis),
-    [currencyTickersData, priceBasis]
+    () => tickersWithBasis(realTickersData, priceBasis),
+    [realTickersData, priceBasis]
   );
 
   // Filter data based on selected date range
@@ -438,6 +550,7 @@ export default function Home() {
     setPriceBasis(view.basis ?? 'close');
     setDisplayCurrency(view.currency === 'PLN' ? 'PLN' : 'native');
     setFxProvider(view.fx ?? 'nbp');
+    setRealReturns(!!view.real);
     setRestoredTickers(view.tickers.join(', '));
     // A source switched off since the view was saved: show its notice, load nothing.
     if (isSourceAvailable(view.source)) loadTickers(view.tickers, view.source, view);
@@ -466,7 +579,7 @@ export default function Home() {
       // different slice.
       // In the currency on screen: PLN-converted data when that's what's shown, with
       // each statistics sheet saying which currency its figures are in.
-      const blob = await buildExcelWorkbook(currencyTickersData, statistics, priceBasis, currencyLabels);
+      const blob = await buildExcelWorkbook(realTickersData, statistics, priceBasis, valueLabels);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -480,13 +593,13 @@ export default function Home() {
         fred: 'FRED',
         gus: 'GUS',
       };
-      // Dates of what's actually in the file — in PLN a history can start later.
-      const { minDate, maxDate } = getDateRange(currencyTickersData);
+      // Dates of what's actually in the file — in PLN or real terms a history can start later.
+      const { minDate, maxDate } = getDateRange(realTickersData);
       const tickerPart = rawTickersData
         .map((t) => t.ticker)
         .join('_')
         .replace(/[:/\\?*|"<>]/g, '-'); // strip filename-invalid chars (e.g. WSE:WIG20)
-      const currencyPart = displayCurrency === 'PLN' ? '_PLN' : '';
+      const currencyPart = (displayCurrency === 'PLN' ? '_PLN' : '') + (realReturns ? '_real' : '');
       a.download = `${tickerPart}_${sourceName[dataSource]}${currencyPart}_${minDate}_${maxDate}.xlsx`;
       document.body.appendChild(a);
       a.click();
@@ -497,7 +610,7 @@ export default function Home() {
     } finally {
       setIsDownloading(false);
     }
-  }, [rawTickersData, currencyTickersData, currencyLabels, displayCurrency, dataSource, statistics, priceBasis]);
+  }, [rawTickersData, realTickersData, valueLabels, displayCurrency, realReturns, dataSource, statistics, priceBasis]);
 
   const tickers = filteredTickersData.map((td) => td.ticker);
   const hasData = rawTickersData.length > 0;
@@ -561,6 +674,7 @@ export default function Home() {
       focus: focusedIdx > 0 ? rawTickersData[focusedIdx]?.ticker : undefined,
       currency: displayCurrency === 'PLN' ? 'PLN' : undefined,
       fx: fxProvider,
+      real: realReturns,
     });
   }, [
     rawTickersData,
@@ -573,6 +687,7 @@ export default function Home() {
     focusedIdx,
     displayCurrency,
     fxProvider,
+    realReturns,
   ]);
 
   // After a load, on a phone, scroll the chart up to the top of the screen — unless
@@ -834,18 +949,55 @@ export default function Home() {
                 </span>
               </div>
             )}
+
+            {/* Nominal or real: prices adjusted for inflation (Polish CPI for złoty, US
+                CPI for dollars), so every return is what the money actually bought. */}
+            {(hasPrices || realReturns) && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-muted">Inflation:</span>
+                <div className="inline-flex rounded-lg border border-line p-0.5 bg-panel-2">
+                  {(
+                    [
+                      { key: false, label: 'Nominal' },
+                      { key: true, label: 'Real' },
+                    ] as { key: boolean; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={String(opt.key)}
+                      type="button"
+                      onClick={() => setRealReturns(opt.key)}
+                      disabled={isLoading}
+                      className={`px-3 py-1 text-sm rounded-md font-medium transition-colors disabled:cursor-not-allowed ${
+                        realReturns === opt.key
+                          ? 'bg-gray-700 text-white shadow-sm'
+                          : 'text-muted hover:text-content'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="hidden md:inline text-xs text-muted">
+                  Real restates every price in today’s money — Polish CPI for złoty, US CPI for
+                  dollars — so returns are what the money actually bought.
+                </span>
+              </div>
+            )}
           </div>
         )}
 
-        {/* What happened on the way to PLN: rates loading, a currency that couldn't be
-            converted, a series that starts later because the rates do. */}
-        {displayCurrency === 'PLN' && conversionNotes.length > 0 && (
+        {/* What happened on the way to PLN and to real prices: data still loading, a
+            series that couldn't be converted, one that starts later than it did. */}
+        {((displayCurrency === 'PLN' && conversionNotes.length > 0) ||
+          (realReturns && realNotes.length > 0)) && (
           <div className="mb-4 p-3 rounded-lg border border-line bg-panel">
-            {conversionNotes.map((note) => (
-              <p key={note} className="text-sm text-muted">
-                {note}
-              </p>
-            ))}
+            {[...(displayCurrency === 'PLN' ? conversionNotes : []), ...(realReturns ? realNotes : [])].map(
+              (note) => (
+                <p key={note} className="text-sm text-muted">
+                  {note}
+                </p>
+              )
+            )}
           </div>
         )}
 
@@ -884,9 +1036,11 @@ export default function Home() {
           </div>
         )}
 
-        {/* Chart and Stats Layout. scroll-mt keeps a little air above it when a phone
-            scrolls it into view. */}
-        <div ref={chartRef} className="flex flex-col lg:flex-row gap-4 scroll-mt-2">
+        {/* Chart and Stats Layout, with the phone-only summary on top. scroll-mt keeps a
+            little air above it when a phone scrolls it into view. */}
+        <div ref={chartRef} className="scroll-mt-2">
+        {!isLoading && <SummaryCard statistics={statistics} />}
+        <div className="flex flex-col lg:flex-row gap-4">
           {/* Chart Section — the chart is the point of the page, so it absorbs all
               the slack. A fraction here would hand a wide monitor's extra pixels to
               the stats column instead; a fixed stats width gives them to the chart. */}
@@ -898,7 +1052,7 @@ export default function Home() {
               rawTickersData={basisTickersData}
               view={effectiveChartView}
               logScale={effectiveLogScale}
-              currencyLabels={currencyLabels}
+              currencyLabels={valueLabels}
             />
           </div>
 
@@ -908,6 +1062,7 @@ export default function Home() {
           <div className="lg:w-[210px] lg:flex-shrink-0">
             <StatsPanel statistics={statistics} isLoading={isLoading} />
           </div>
+        </div>
         </div>
 
         {/* Correlation between assets - Only for multi-ticker. Everything from here

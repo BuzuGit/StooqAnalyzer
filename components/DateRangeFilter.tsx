@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { monthsBefore } from '@/lib/dates';
+import { useMediaQuery } from '@/lib/useMediaQuery';
 
 /**
  * Copy through a temporary selection — the pre-Clipboard-API route. Still allowed in
@@ -58,12 +59,26 @@ export default function DateRangeFilter({
   const [localStart, setLocalStart] = useState(startDate);
   const [localEnd, setLocalEnd] = useState(endDate);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  // A phone shares through its own share sheet (Messages, WhatsApp, mail…). Desktop
+  // browsers may offer navigator.share too, but there copying the link is what people
+  // expect, so the sheet is used on touch screens only.
+  const isTouch = useMediaQuery('(pointer: coarse)');
+  const canShare = isTouch && typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   // The page keeps the address bar in step with the view, so when no copy route is
   // allowed (some in-app browsers block both, and prompt() too) the honest fallback
   // is pointing there — the same link is already sitting in it.
   const handleCopyLink = async () => {
     if (!shareUrl) return;
+    if (canShare) {
+      try {
+        await navigator.share({ title: 'Asset Analyzer', url: shareUrl });
+        return;
+      } catch (error) {
+        // Closing the sheet is a choice, not a failure; anything else falls back to copying.
+        if ((error as { name?: string } | null)?.name === 'AbortError') return;
+      }
+    }
     let ok: boolean;
     try {
       await navigator.clipboard.writeText(shareUrl);
@@ -192,6 +207,8 @@ export default function DateRangeFilter({
                 ? 'Copied!'
                 : copyState === 'failed'
                 ? 'Copy it from the address bar'
+                : canShare
+                ? 'Share'
                 : 'Copy link'}
             </button>
           )}
