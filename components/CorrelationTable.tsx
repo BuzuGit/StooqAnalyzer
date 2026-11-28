@@ -124,7 +124,8 @@ export default function CorrelationTable({ tickersData, scales = ALL_PRICES }: C
         <table className="w-full text-xs border-collapse">
           <thead>
             <tr className="bg-gray-700 text-white">
-              <th className="px-2 py-2 text-left font-medium">Pair</th>
+              {/* The Pair column stays put while the table scrolls sideways (phones). */}
+              <th className="px-2 py-2 text-left font-medium sticky left-0 z-10 bg-inherit">Pair</th>
               {CORRELATION_PERIODS.map((period) => (
                 <th key={period.key} className="px-2 py-2 text-center font-medium whitespace-nowrap">
                   {period.key === 'MAX' ? maxColumnLabel : period.label}
@@ -139,7 +140,7 @@ export default function CorrelationTable({ tickersData, scales = ALL_PRICES }: C
                 key={`${pair.tickerA}|${pair.tickerB}|${index}`}
                 className={index % 2 === 0 ? 'bg-panel' : 'bg-panel-2'}
               >
-                <td className="px-2 py-1.5 font-medium text-content border-r border-line whitespace-nowrap">
+                <td className="px-2 py-1.5 font-medium text-content border-r border-line whitespace-nowrap sticky left-0 z-10 bg-inherit">
                   {pair.tickerA} / {pair.tickerB}
                 </td>
                 {CORRELATION_PERIODS.map((period) => (

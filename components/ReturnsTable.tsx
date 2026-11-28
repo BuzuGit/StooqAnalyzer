@@ -133,7 +133,8 @@ export default function ReturnsTable({ data, ticker }: ReturnsTableProps) {
         <table className="w-full text-xs border-collapse">
           <thead>
             <tr className="bg-gray-700 text-white">
-              <th className="px-2 py-2 text-left font-medium">Year</th>
+              {/* The Year column stays put while the table scrolls sideways (phones). */}
+              <th className="px-2 py-2 text-left font-medium sticky left-0 z-10 bg-inherit">Year</th>
               {MONTHS.map(month => (
                 <th key={month} className="px-2 py-2 text-center font-medium">
                   {month}
@@ -155,7 +156,7 @@ export default function ReturnsTable({ data, ticker }: ReturnsTableProps) {
                 key={yearData.year}
                 className={index % 2 === 0 ? 'bg-panel' : 'bg-panel-2'}
               >
-                <td className="px-2 py-1.5 font-medium text-content border-r border-line">
+                <td className="px-2 py-1.5 font-medium text-content border-r border-line sticky left-0 z-10 bg-inherit">
                   {yearData.year}
                 </td>
                 {yearData.monthlyReturns.map((ret, monthIndex) => (
@@ -192,7 +193,7 @@ export default function ReturnsTable({ data, ticker }: ReturnsTableProps) {
           </tbody>
           <tfoot>
             <tr className="border-t-2 border-line">
-              <td className="px-2 py-1.5 font-medium text-content border-r border-line">
+              <td className="px-2 py-1.5 font-medium text-content border-r border-line sticky left-0 z-10 bg-panel">
                 Average
               </td>
               {monthColumns.map((column, monthIndex) => (
@@ -230,7 +231,7 @@ export default function ReturnsTable({ data, ticker }: ReturnsTableProps) {
               ))}
             </tr>
             <tr>
-              <td className="px-2 py-1.5 font-medium text-content border-r border-line">
+              <td className="px-2 py-1.5 font-medium text-content border-r border-line sticky left-0 z-10 bg-panel">
                 Loss rate
               </td>
               {monthColumns.map((column, monthIndex) => (
