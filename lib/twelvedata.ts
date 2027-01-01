@@ -80,6 +80,38 @@ async function tdGet<T>(path: string): Promise<T | null> {
   }
 }
 
+/** The exchange we asked for, back out of the `&exchange=...` we built. */
+function exchangeFromParams(params: string): string {
+  return params ? decodeURIComponent(params.replace(/^&exchange=/, '')) : '';
+}
+
+/**
+ * What to say when Twelve Data 404s a ticker.
+ *
+ * Asked for a bare symbol it is honest — `VWRA` answers "This symbol is available
+ * starting with the Pro or Venture plan". But the `&exchange=` we add for a
+ * `.L`/`.WA`/`.DE`/`.SI` ticker makes it answer "**symbol** or **figi** parameter
+ * is missing or invalid" instead, so its own plan message never reaches us and a
+ * perfectly good ticker looks like a typo. We know which exchange we asked for,
+ * so say the real reason (checked against the live API 2027-01-01).
+ */
+export function twelveDataNotFoundMessage(
+  ticker: string,
+  symbol: string,
+  params: string,
+  apiMessage?: string
+): string {
+  const exchange = exchangeFromParams(params);
+  if (!exchange) {
+    return `Twelve Data: ${apiMessage || 'no data'} for ${ticker} (symbol ${symbol}).`;
+  }
+  return (
+    `Twelve Data covers US listings only on this plan, so it has no ${exchange} ` +
+    `listing for ${ticker} — non-US listings need its Pro or Venture plan. ` +
+    `Yahoo has this one; switch source, or drop the suffix for the US listing if there is one.`
+  );
+}
+
 interface TwelveDataSearchResponse {
   data?: Array<{
     symbol?: string;
@@ -108,7 +140,7 @@ export async function twelveDataName(ticker: string): Promise<AssetName> {
     `/symbol_search?symbol=${encodeURIComponent(symbol)}&outputsize=30&apikey=${encodeURIComponent(key)}`
   );
   const matches = (json?.data ?? []).filter((m) => m.symbol === symbol && m.instrument_name);
-  const exchange = decodeURIComponent(params.replace(/^&exchange=/, ''));
+  const exchange = exchangeFromParams(params);
   const pick = exchange
     ? matches.find((m) => m.exchange === exchange)
     : matches.find((m) => m.country === 'United States') ?? matches[0];
@@ -170,7 +202,13 @@ export async function fetchTwelveData(ticker: string): Promise<Series> {
   if (!ts || ts.status === 'error' || !ts.values || ts.values.length === 0) {
     const notFound = ts?.status === 'error' && (ts.code === 400 || ts.code === 404);
     const Failure = notFound ? TickerNotFoundError : Error;
-    throw new Failure(`Twelve Data: ${ts?.message || 'no data'} for ${ticker} (symbol ${symbol}).`);
+    // Only a not-found gets the plan explanation; a rate limit or an outage is a
+    // different problem and keeps Twelve Data's own wording.
+    throw new Failure(
+      notFound
+        ? twelveDataNotFoundMessage(ticker, symbol, params, ts?.message)
+        : `Twelve Data: ${ts?.message || 'no data'} for ${ticker} (symbol ${symbol}).`
+    );
   }
 
   const data: StooqDataPoint[] = [];
